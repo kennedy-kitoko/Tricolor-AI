@@ -1,38 +1,48 @@
-# Démo Tricolor AI — 4 approches dessinables
+# Tricolor AI — interface d’observation du trafic
 
-Lancer une interface **CustomTkinter** permettant de charger une vidéo, dessiner quatre **zones d'entrée** et quatre **zones de sortie** (N/S/E/O), puis compter les véhicules suivis par YOLO + Supervision ByteTrack. Le tableau de bord présente, par direction, les **véhicules présents**, une **estimation visuelle de l'attente à l'arrêt**, les **véhicules sortis**, ainsi qu'une **matrice de flux entrée → sortie** de 4×4.
+Cette application **CustomTkinter** analyse une vidéo ou une caméra avec YOLO, suit les objets avec ByteTrack et présente les mesures de circulation dans un tableau de bord. Elle permet notamment de choisir un modèle (`.pt`, `.onnx` ou `.engine`), les classes et le seuil de confiance, les annotations et leurs couleurs, de dessiner des zones et lignes, et d’enregistrer la vidéo traitée. L’alerte d’immobilité peut transmettre des images annotées sur Telegram lorsque les identifiants Telegram sont configurés localement.
 
-## Installation
+Les mesures et alertes sont des aides à l’observation ; elles ne commandent pas de feux réels.
 
-Python 3.10+ :
+## Démarrer avec Docker Desktop sous Windows
 
-```bash
-python -m venv .venv
-# Windows: .venv\\Scripts\\activate
-# Linux/macOS: source .venv/bin/activate
-pip install -r requirements.txt
+Le conteneur reprend l’image locale `tricolorai:backend`, qui doit déjà contenir les dépendances CUDA et TensorRT utilisées par le projet. Le Dockerfile ajoute uniquement Xvfb, un gestionnaire de fenêtres léger et noVNC pour afficher l’interface Tkinter dans le navigateur.
+
+Depuis ce dossier, exécuter :
+
+```powershell
+docker compose up -d --build
+```
+
+Ouvrir ensuite [http://localhost:6080/vnc.html?autoconnect=1&resize=scale](http://localhost:6080/vnc.html?autoconnect=1&resize=scale). Le port noVNC est publié uniquement sur `127.0.0.1`.
+
+Commandes utiles :
+
+```powershell
+docker compose logs -f tricolorai
+docker compose stop
+docker compose start
+```
+
+Docker Desktop doit être configuré pour exposer le GPU NVIDIA au conteneur. Le fichier Compose utilise les volumes persistants externes `tricolorai-data` et `tricolorai-config`. Les vidéos, modèles et paramètres de Telegram ne sont pas inclus dans Git ; le profil local sélectionné doit exister dans `/data`.
+
+Les dossiers `Downloads`, `Videos`, `Pictures` et `Desktop` de l’utilisateur Windows sont montés en lecture seule pour parcourir les médias. Les vidéos exportées sont écrites dans `Downloads/TricolorAI`.
+
+## Démarrer directement sur un poste avec environnement graphique
+
+Avec Python 3.10 ou ultérieur et les dépendances du fichier `requirements.txt` :
+
+```powershell
 python app.py
 ```
 
-La détection utilise **Ultralytics YOLO26 nano (`yolo26n.pt`)** et les véhicules sont dessinés avec **`sv.BoxCornerAnnotator`**, dans la couleur de leur zone d'entrée (N rouge, S vert, E jaune, O bleu). Les véhicules dont l'origine n'est pas encore connue ont des coins gris. Les identifiants restent affichés à côté des boîtes. Le modèle `yolo26n.pt` peut être téléchargé automatiquement au premier usage. Pour un test totalement hors ligne, renseigner son chemin local dans le champ YOLO.
+## Données et vie privée
 
-## Utilisation
+- Ne pas versionner de vidéos, poids de modèles (`.pt`, `.onnx`, `.engine`), fichiers `.env`, secrets Telegram, cookies X11 ou fichiers de logs.
+- Les paramètres persistants et secrets locaux résident dans le volume Docker `tricolorai-config`.
+- Le fichier `.gitignore` exclut les sorties locales, les poids, médias, journaux, fichiers compilés Python et le cookie X11.
 
-1. Ouvrir une vidéo à l'aide du bouton.
-2. Choisir `N` puis `in`, cliquer au moins trois points sur l'image et choisir **Terminer polygone** ; recommencer avec `N/out`.
-3. Répéter pour `S, E, O` (huit polygones au total, comme les quatre paires entrée/sortie dans l'exemple Roboflow).
-4. Cliquer sur **Sauver** pour conserver les coordonnées, puis sur **Démarrer**.
-5. Lire la matrice : le nombre de la cellule `N → E` correspond aux ID vus successivement dans la zone entrée N puis dans la sortie E.
+## Compatibilité TensorRT
 
-Les directions doivent être associées **aux voies réelles**, pas à la position haut/bas dans l'image. La mesure `Présents` est instantanée ; la matrice et `Sortis` sont cumulés. **Attente** est une estimation basée sur le déplacement des boîtes en pixels par seconde, pas un temps d'attente calibré ou une mesure de vitesse réelle. Le suivi peut être imparfait en cas d'occlusions. Ne pas connecter cette démo aux feux réels.
+Les engines TensorRT sont liés à leur configuration d’export (GPU, version TensorRT/CUDA et dimensions d’entrée). L’application laisse Ultralytics lire la forme d’entrée enregistrée dans l’engine au lieu d’imposer une taille de 640 pixels. Un engine créé pour un autre matériel ou une autre version TensorRT peut devoir être réexporté.
 
-Sources : [Roboflow Traffic Analysis](https://github.com/roboflow/supervision/blob/develop/examples/traffic_analysis/ultralytics_example.py) · [CustomTkinter](https://customtkinter.tomschimansky.com/documentation/) · [Supervision](https://supervision.roboflow.com/latest/).
-
-## Annotation des véhicules
-
-```python
-corner_annotator = sv.BoxCornerAnnotator(color=sv.Color.from_hex('#E6194B'), thickness=2)
-annotated_frame = corner_annotator.annotate(scene=image.copy(), detections=detections)
-```
-
-La démo applique cet annotateur séparément à chaque sous-ensemble de véhicules suivis, pour conserver les couleurs N/S/E/O. L'ancienne boîte rectangulaire complète a été retirée. La compatibilité exacte dépend des versions installées de `supervision` et `ultralytics` ; la démo n'a pas encore été validée sur une vidéo réelle.
