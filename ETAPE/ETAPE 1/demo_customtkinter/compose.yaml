@@ -1,0 +1,46 @@
+services:
+  tricolorai:
+    image: tricolorai:professional
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: TRICOLORAI
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6080:6080"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      DISPLAY: :99
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
+      TRICOLOR_DATA_DIR: /data
+      TRICOLOR_MODEL: /data/robot-ai-v2.engine
+      TRICOLOR_VIDEO: /data/boulevard.mp4
+      TRICOLOR_CAMERA_URL: http://host.docker.internal:8090/camera.mjpg
+      TRICOLOR_ZONES: /data/zones_boulevard.json
+      TRICOLOR_DISPLAY_EVERY: "2"
+      TRICOLOR_ROTATE: ""
+      TRICOLOR_CONFIG: /root/.config/tricolorai/control_config.json
+      TRICOLOR_TELEGRAM_CONFIG: /root/.config/tricolorai/telegram.json
+      TRICOLOR_AUTOSTART: "1"
+      TRICOLOR_EXPORT_DIR: /exports
+    volumes:
+      - tricolorai-data:/data
+      - tricolorai-config:/root/.config
+      - "${USERPROFILE}/Downloads/TricolorAI:/exports"
+      - "${USERPROFILE}/Videos:/host/Videos:ro"
+      - "${USERPROFILE}/Downloads:/host/Downloads:ro"
+      - "${USERPROFILE}/Pictures:/host/Pictures:ro"
+      - "${USERPROFILE}/Desktop:/host/Desktop:ro"
+
+volumes:
+  tricolorai-data:
+    external: true
+  tricolorai-config:
+    external: true
+
