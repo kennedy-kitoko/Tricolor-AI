@@ -1,22 +1,307 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
-from collections import defaultdict
+import os
+import queue
+import shutil
+import threading
+import time
+import ctypes
+from collections import defaultdict, deque
+from datetime import datetime
 from pathlib import Path
-from tkinter import Canvas, filedialog, messagebox
+from tkinter import Canvas, filedialog, messagebox, ttk
+from typing import Literal
 
 import cv2
 import customtkinter as ctk
 import numpy as np
+import requests
 from PIL import Image, ImageTk
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ultralytics import YOLO
+import torch
 import supervision as sv
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+LOGGER = logging.getLogger("tricolorai")
+
+try:
+    import PyNvVideoCodec as nvc
+except Exception:
+    nvc = None
 
 DIRECTIONS = ("N", "S", "E", "O")
 COLORS = {"N": "#E6194B", "S": "#3CB44B", "E": "#FFE119", "O": "#3C76D1"}
 BGR = {k: tuple(int(v[i:i+2], 16) for i in (5,3,1)) for k,v in COLORS.items()}
-VEHICLES = {"car", "truck", "bus", "motorcycle"}
+# Classes conservées pour l'affichage et le suivi.  Les modèles entraînés
+# peuvent nommer la moto « motorcycle », « motorbike » ou « bike ».
+DETECTABLE_CLASSES = {"car", "truck", "bus", "motorcycle", "motorbike", "bike", "person"}
+VEHICLES = {"car", "truck", "bus", "motorcycle", "motorbike", "bike"}
+NO_ZONES = "Sans zones"
+VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".ts"}
+CAMERA_PREFIX = "Caméra USB "
+TRAFFIC_GREEN = "#00E838"
+TRAFFIC_RED = "#FF1010"
+UI = {
+    "header": "#062e24",
+    "panel": "#0b3b2e",
+    "surface": "#124b3a",
+    "surface_alt": "#165744",
+    "canvas": "#06251e",
+    "green": "#16a34a",
+    "green_hover": "#15803d",
+    "green_light": "#86efac",
+    "teal": "#0f766e",
+    "blue": "#0f766e",
+    "purple": "#047857",
+    "muted": "#28594a",
+}
+
+
+class ZoneMetrics(BaseModel):
+    """État validé et réutilisable d'une zone d'entrée."""
+
+    model_config = ConfigDict(validate_assignment=True)
+    direction: Literal["N", "S", "E", "O"]
+    vehicle_count: int = Field(default=0, ge=0)
+    average_wait_seconds: float = Field(default=0.0, ge=0.0)
+    max_dwell_seconds: float = Field(default=0.0, ge=0.0)
+    exited_vehicles: int = Field(default=0, ge=0)
+
+    def reset(self) -> None:
+        self.vehicle_count = 0
+        self.average_wait_seconds = 0.0
+        self.max_dwell_seconds = 0.0
+        self.exited_vehicles = 0
+
+
+class LineMetrics(BaseModel):
+    """Passages entrants et sortants d'une ligne, séparés par classe."""
+
+    model_config = ConfigDict(validate_assignment=True)
+    name: str = Field(min_length=1)
+    incoming: dict[str, int] = Field(default_factory=dict)
+    outgoing: dict[str, int] = Field(default_factory=dict)
+
+
+class ZoneProfile(BaseModel):
+    """Format validé d'un fichier zones_*.json."""
+
+    model_config = ConfigDict(extra="forbid")
+    size: tuple[int, int]
+    zones: dict[str, dict[str, list[tuple[float, float]]]]
+    custom_zones: dict[str, list[tuple[float, float]]] = Field(default_factory=dict)
+    custom_zone_classes: dict[str, list[str]] = Field(default_factory=dict)
+    stationary_thresholds: dict[str, float] = Field(default_factory=dict)
+    count_lines: dict[str, tuple[tuple[float, float], tuple[float, float]]] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_profile(self):
+        if self.size[0] <= 0 or self.size[1] <= 0:
+            raise ValueError("La résolution du profil de zones doit être positive.")
+        missing = set(DIRECTIONS) - set(self.zones)
+        if missing:
+            raise ValueError(f"Directions absentes du profil : {', '.join(sorted(missing))}.")
+        for direction in DIRECTIONS:
+            for role in ("in", "out"):
+                points = self.zones[direction].get(role)
+                if points is None:
+                    raise ValueError(f"Zone {direction}/{role} absente du profil.")
+                if points and len(points) < 3:
+                    raise ValueError(f"Zone {direction}/{role} : au moins 3 sommets requis.")
+        if any(not name.strip() or len(points) != 2 for name, points in self.count_lines.items()):
+            raise ValueError("Chaque ligne nommée doit avoir un nom et deux points.")
+        if any(not name.strip() or not math.isfinite(seconds) or seconds <= 0
+               for name, seconds in self.stationary_thresholds.items()):
+            raise ValueError("Le seuil d’immobilité doit être positif pour chaque zone.")
+        return self
+
+
+def occupancy_ratio(zone_mask: np.ndarray, detections: sv.Detections) -> float:
+    """Fraction of zone pixels covered by the union of the selected boxes."""
+    zone_pixels = int(np.count_nonzero(zone_mask))
+    if zone_pixels == 0 or not len(detections):
+        return 0.0
+    covered = np.zeros(zone_mask.shape, dtype=bool)
+    height, width = zone_mask.shape
+    for x1, y1, x2, y2 in detections.xyxy:
+        left = max(0, min(width, int(np.floor(x1))))
+        top = max(0, min(height, int(np.floor(y1))))
+        right = max(0, min(width, int(np.ceil(x2))))
+        bottom = max(0, min(height, int(np.ceil(y2))))
+        if right > left and bottom > top:
+            covered[top:bottom, left:right] = True
+    return float(np.count_nonzero(covered & zone_mask) / zone_pixels)
+
+
+class AdaptiveConfig(BaseModel):
+    """Paramètres validés du protocole adaptatif."""
+
+    max_vehicles: int = Field(default=10, ge=1)
+    max_wait: float = Field(default=60.0, ge=0.0)
+    min_green: float = Field(default=15.0, ge=0.0)
+    max_green: float = Field(default=60.0, ge=0.0)
+    yellow_time: float = Field(default=5.0, ge=0.0)
+    all_red_time: float = Field(default=2.0, ge=0.0)
+    telegram_alerts_enabled: bool = True
+    telegram_reminder_interval: int = Field(default=20, ge=5, le=3600)
+    stationary_alert_delay: float = Field(default=6.0, ge=1.0, le=3600.0)
+    camera_location: str = Field(default="", max_length=160)
+
+    @model_validator(mode="after")
+    def validate_green_window(self):
+        if self.min_green > self.max_green:
+            raise ValueError("Le vert minimum ne peut pas dépasser le vert maximum.")
+        return self
+
+
+class SourceSpec(BaseModel):
+    """Source d'acquisition validée : fichier, URL ou caméra USB."""
+
+    kind: Literal["file", "url", "camera"]
+    value: str
+
+    @model_validator(mode="after")
+    def validate_source(self):
+        if not self.value.strip():
+            raise ValueError("La source ne peut pas être vide.")
+        return self
+
+
+class NvdecCapture:
+    """Adaptateur compatible OpenCV utilisant le décodeur matériel NVIDIA NVDEC."""
+
+    def __init__(self, path: str):
+        if nvc is None:
+            raise RuntimeError("PyNvVideoCodec n'est pas disponible.")
+        self.decoder = nvc.SimpleDecoder(
+            path,
+            gpu_id=0,
+            use_device_memory=False,
+            output_color_type=nvc.OutputColorType.RGB,
+        )
+        self.metadata = self.decoder.get_stream_metadata()
+        self.position = 0
+        self.rotate_clockwise = (
+            os.environ.get("TRICOLOR_ROTATE", "").lower() == "clockwise"
+            and Path(path).name.lower() == "video2.mp4"
+        )
+
+    def read(self):
+        if self.position >= len(self.decoder):
+            return False, None
+        try:
+            decoded = self.decoder[self.position]
+            self.position += 1
+            plane = decoded.cuda()[0]
+            size = int(np.prod(decoded.shape))
+            buffer = (ctypes.c_uint8 * size).from_address(plane.data)
+            rgb = np.ctypeslib.as_array(buffer).reshape(decoded.shape)
+            bgr = rgb[:, :, ::-1].copy()
+            if self.rotate_clockwise:
+                bgr = cv2.rotate(bgr, cv2.ROTATE_90_CLOCKWISE)
+            return True, bgr
+        except Exception:
+            return False, None
+
+    def get(self, prop):
+        values = {
+            cv2.CAP_PROP_FPS: float(self.metadata.average_fps),
+            cv2.CAP_PROP_FRAME_COUNT: float(self.metadata.num_frames),
+            cv2.CAP_PROP_FRAME_WIDTH: float(self.metadata.height if self.rotate_clockwise else self.metadata.width),
+            cv2.CAP_PROP_FRAME_HEIGHT: float(self.metadata.width if self.rotate_clockwise else self.metadata.height),
+            cv2.CAP_PROP_POS_FRAMES: float(self.position),
+        }
+        return values.get(prop, 0.0)
+
+    def set(self, prop, value):
+        if prop == cv2.CAP_PROP_POS_FRAMES:
+            self.position = max(0, min(int(value), len(self.decoder)))
+            return True
+        return False
+
+    def release(self):
+        self.decoder = None
+
+
+class StillImageCapture:
+    """Adaptateur d'image fixe compatible avec l'interface VideoCapture."""
+
+    def __init__(self, path: str):
+        self.frame = cv2.imread(path)
+        self.position = 0
+
+    def read(self):
+        if self.frame is None:
+            return False, None
+        self.position += 1
+        return True, self.frame.copy()
+
+    def get(self, prop):
+        if self.frame is None:
+            return 0.0
+        height, width = self.frame.shape[:2]
+        return {
+            cv2.CAP_PROP_FPS: 1.0,
+            cv2.CAP_PROP_FRAME_COUNT: 1.0,
+            cv2.CAP_PROP_FRAME_WIDTH: float(width),
+            cv2.CAP_PROP_FRAME_HEIGHT: float(height),
+            cv2.CAP_PROP_POS_FRAMES: float(self.position),
+        }.get(prop, 0.0)
+
+    def set(self, prop, value):
+        if prop == cv2.CAP_PROP_POS_FRAMES:
+            self.position = int(value)
+            return True
+        return False
+
+    def release(self):
+        self.frame = None
+
+
+def discover_camera_sources(max_index: int = 8) -> list[str]:
+    """Détecte les webcams accessibles par le conteneur sans lever d'erreur."""
+    found = []
+    dev_dir = Path("/dev")
+    device_nodes = sorted(dev_dir.glob("video*")) if dev_dir.exists() else []
+    # OpenCV tente sinon huit périphériques inexistants et écrit des erreurs
+    # V4L2 dans la sortie du conteneur.
+    for index in range(min(max_index, len(device_nodes))):
+        capture = cv2.VideoCapture(index)
+        try:
+            if capture.isOpened():
+                found.append(f"{CAMERA_PREFIX}{index}")
+        finally:
+            capture.release()
+    if dev_dir.exists():
+        for device in device_nodes:
+            label = f"Caméra USB {device.name}"
+            if label not in found:
+                found.append(label)
+    return found
+
+
+def open_video_capture(path):
+    """Ouvre une image ou préfère NVDEC pour une vidéo locale."""
+    if isinstance(path, int) or (isinstance(path, str) and path.startswith(CAMERA_PREFIX)):
+        value = path if isinstance(path, int) else path[len(CAMERA_PREFIX):].strip()
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            pass
+        return cv2.VideoCapture(value), "USB"
+    if Path(str(path)).suffix.lower() in {".jpg", ".jpeg", ".png", ".bmp", ".webp"}:
+        return StillImageCapture(path), "Image"
+    is_network_stream = str(path).startswith(("http://", "https://", "rtsp://", "udp://"))
+    if nvc is not None and not is_network_stream:
+        try:
+            return NvdecCapture(path), "NVDEC"
+        except Exception:
+            pass
+    return cv2.VideoCapture(path), "OpenCV"
 
 
 def in_polygon(points, point):
@@ -28,101 +313,1023 @@ class Demo(ctk.CTk):
         super().__init__()
         self.title("Tricolor AI — ETAPE 1 : Observer")
         self.geometry("1450x850")
+        self.minsize(1180, 720)
+        self.configure(fg_color="#08111f")
         self.cap = None
         self.source = None
         self.frame = None
         self.photo = None
         self.running = False
+        self.tick_job = None
+        self.writer = None
+        self.recording_path = None
+        self.startup_zones_loaded = False
         self.fps = 25.0
         self.index = 0
         self.model = None
         self.tracker = None
+        self.tracked_for_click = None
+        self.crop_click_enabled = ctk.BooleanVar(value=False)
+        self.selected_track_id = None
+        self.crop_size = (300, 220)
         self.zones = {d: {"in": [], "out": []} for d in DIRECTIONS}
+        self.custom_zones = {}
+        self.custom_zone_class_filters = {}
+        self.custom_zone_metrics = {}
+        self.stationary_thresholds = {}
+        self.stationary_alerts = {}
+        self.custom_zone_detectors = {}
+        self.count_lines = {}
+        self.line_counters = {}
+        self.line_annotators = {}
+        self.line_cards = {}
+        self.zone_occupancy = {}
+        self.zone_occupancy_history = {}
+        self.drawing_line = ctk.BooleanVar(value=False)
+        self.custom_zone_mode = ctk.BooleanVar(value=False)
+        self.custom_zone_name = ctk.StringVar(value="Zone 1")
+        self.custom_zone_classes = ctk.StringVar(value="car,person,motorcycle")
+        self.stationary_threshold_var = ctk.StringVar(value="6")
+        self.zones_enabled = False
+        self.zone_detectors = {d: {"in": None, "out": None} for d in DIRECTIONS}
         self.draft = []
         self.routes = defaultdict(set)
         self.tracks = {}
-        self.present = {d: 0 for d in DIRECTIONS}
-        self.wait = {d: 0.0 for d in DIRECTIONS}
+        self.traversal_history = deque(maxlen=120)
+        self.total_crossed_vehicles = 0
+        self.average_traversal_seconds = 0.0
+        self.zone_metrics = {d: ZoneMetrics(direction=d) for d in DIRECTIONS}
+        self.card_frames = {}
+        self.card_titles = {}
+        self.processing_fps = 0.0
+        self.gpu_util = 0
+        self.display_every = max(1, int(os.environ.get("TRICOLOR_DISPLAY_EVERY", "1")))
+        self.perf_history = deque(maxlen=60)
+        self.data_dir = Path(os.environ.get("TRICOLOR_DATA_DIR", "/data"))
+        self.config_path = Path(os.environ.get("TRICOLOR_CONFIG", "/root/.config/tricolorai/control_config.json"))
+        self.telegram_config_path = Path(
+            os.environ.get("TRICOLOR_TELEGRAM_CONFIG", str(self.config_path.parent / "telegram.json"))
+        )
+        config = self.read_control_config()
         self.direction = ctk.StringVar(value="N")
         self.role = ctk.StringVar(value="in")
-        self.weights = ctk.StringVar(value="yolo26n.pt")
+        preferred_model = self.data_dir / "traffic-P1.engine"
+        self.weights = ctk.StringVar(value=str(preferred_model) if preferred_model.is_file() else os.environ.get("TRICOLOR_MODEL", "yolo26n.pt"))
+        self.model_choice = ctk.StringVar(value=Path(self.weights.get()).name)
+        startup_source = os.environ.get("TRICOLOR_VIDEO", "")
+        self.video_choice = ctk.StringVar(
+            value="Caméra USB (direct)" if startup_source.startswith(("http://", "https://")) else Path(startup_source).name
+        )
+        self.zone_choice = ctk.StringVar(value=Path(os.environ.get("TRICOLOR_ZONES", "")).name)
+        self.annotation_style = ctk.StringVar(value="Actuelle")
+        self.annotation_red = ctk.BooleanVar(value=False)
+        self.annotation_color_text = ctk.StringVar(value="Annotations : vert")
+        self.show_traces = ctk.BooleanVar(value=True)
+        self.confidence_var = ctk.StringVar(value="0.15")
+        self.class_selection = {name: ctk.BooleanVar(value=True) for name in ("car", "truck", "motorcycle", "person", "bus")}
         self.status = ctk.StringVar(value="Ouvrir une vidéo et dessiner les zones.")
-        self.corner_annotators = {d: sv.BoxCornerAnnotator(color=sv.Color.from_hex(COLORS[d]), thickness=2) for d in DIRECTIONS}
-        self.unknown_corner_annotator = sv.BoxCornerAnnotator(color=sv.Color.from_hex("#CBD5E1"), thickness=2)
+        self.backend_status = ctk.StringVar(value=self.backend_name())
+        self.gpu_status = ctk.StringVar(value="GPU · initialisation")
+        self.performance_status = ctk.StringVar(value="0.0 FPS")
+        self.record_button_text = ctk.StringVar(value="Enregistrer vidéo")
+        self.max_vehicles_var = ctk.StringVar(value=str(config.max_vehicles))
+        self.max_wait_var = ctk.StringVar(value=str(config.max_wait))
+        self.min_green_var = ctk.StringVar(value=str(config.min_green))
+        self.max_green_var = ctk.StringVar(value=str(config.max_green))
+        self.yellow_time_var = ctk.StringVar(value=str(config.yellow_time))
+        self.all_red_time_var = ctk.StringVar(value=str(config.all_red_time))
+        self.telegram_alerts_enabled = ctk.BooleanVar(value=config.telegram_alerts_enabled)
+        self.telegram_reminder_interval_var = ctk.StringVar(value=str(config.telegram_reminder_interval))
+        self.stationary_alert_delay_var = ctk.StringVar(value=str(config.stationary_alert_delay))
+        self.camera_location_var = ctk.StringVar(value=config.camera_location)
+        self.telegram_status_var = ctk.StringVar(value="Alertes Telegram : configuration à vérifier")
+        self._last_telegram_status = ""
+        self.telegram_queue = queue.Queue(maxsize=16)
+        self.telegram_alert_state = {}
+        self.telegram_generation = 0
+        self.last_stop_source_frame = None
+        self.last_stop_annotated_frame = None
+        self.last_stop_alerts = {}
+        self.last_stop_capture_monotonic = 0.0
+        self.telegram_worker_stop = threading.Event()
+        self.congestion_status = ctk.StringVar(value="État des zones : normal")
+        self.config_entries = []
+        # Quatre angles bien visibles, sans rectangle plein autour du véhicule.
+        self.corner_annotators = {
+            d: sv.BoxCornerAnnotator(
+                color=sv.Color.from_hex(COLORS[d]),
+                thickness=4,
+                corner_length=30,
+            )
+            for d in DIRECTIONS
+        }
+        self.unknown_corner_annotator = sv.BoxCornerAnnotator(
+            # En mode « Sans zones », les cadres restent clairement visibles
+            # et sont volontairement verts.
+            color=sv.Color.from_hex(TRAFFIC_GREEN),
+            thickness=4,
+            corner_length=30,
+        )
+        self.class_annotation_colors = {
+            "car": TRAFFIC_GREEN,
+            "truck": "#3B82F6",
+            "motorcycle": "#F59E0B",
+            "motorbike": "#F59E0B",
+            "bike": "#F59E0B",
+            "person": "#EF4444",
+            "bus": "#A855F7",
+        }
+        self.base_class_annotation_colors = dict(self.class_annotation_colors)
+        annotator_classes = {
+            "car": "car", "truck": "truck", "motorcycle": "motorcycle",
+            "motorbike": "motorbike", "bike": "bike", "person": "person", "bus": "bus",
+        }
+        self.box_annotators = {
+            mode: {
+                name: (
+                    annotator(
+                        color=sv.Color.from_hex(self.class_annotation_colors[name]),
+                        radius=8,
+                        outline_thickness=2,
+                    )
+                    if mode == "Points"
+                    else annotator(color=sv.Color.from_hex(self.class_annotation_colors[name]), thickness=4)
+                )
+                for name in annotator_classes
+            }
+            for mode, annotator in (
+                ("Boîtes", sv.BoxAnnotator),
+                ("Boîtes arrondies", sv.RoundBoxAnnotator),
+                ("Points", sv.DotAnnotator),
+            )
+        }
+        green = sv.Color.from_hex(TRAFFIC_GREEN)
+        self.no_zone_box_annotators = {
+            "Boîtes": sv.BoxAnnotator(color=green, thickness=4),
+            "Boîtes arrondies": sv.RoundBoxAnnotator(color=green, thickness=4),
+            "Points": sv.DotAnnotator(color=green, radius=8, outline_thickness=2),
+        }
+        self.triangle_annotator = sv.TriangleAnnotator(
+            color=green, base=22, height=22, outline_thickness=2
+        )
+        self.line_annotator = sv.LineZoneAnnotator(thickness=3, text_scale=0.7, text_thickness=3)
+        self.triangle_class_annotators = {
+            "person": sv.TriangleAnnotator(color=sv.Color.from_hex("#EF4444"), base=22, height=22, outline_thickness=2),
+            "motorcycle": sv.TriangleAnnotator(color=sv.Color.from_hex("#F59E0B"), base=22, height=22, outline_thickness=2),
+            "vehicle": sv.TriangleAnnotator(color=green, base=22, height=22, outline_thickness=2),
+        }
+        self.label_annotators = {
+            name: sv.LabelAnnotator(
+                color=sv.Color.from_hex(color),
+                text_color=sv.Color.WHITE,
+                text_scale=0.68,
+                text_thickness=2,
+                text_padding=5,
+                text_position=sv.Position.CENTER,
+            )
+            for name, color in self.class_annotation_colors.items()
+        }
+        self.no_zone_label_annotator = sv.LabelAnnotator(
+            color=green,
+            text_color=sv.Color.WHITE,
+            text_scale=0.68,
+            text_thickness=2,
+            text_padding=5,
+            text_position=sv.Position.CENTER,
+        )
+        self.heat_map_annotator = sv.HeatMapAnnotator()
+        self.trace_annotator = sv.TraceAnnotator(
+            color=green,
+            position=sv.Position.CENTER,
+            trace_length=50,
+            thickness=3,
+            color_lookup=sv.ColorLookup.CLASS,
+        )
         self.build_ui()
+        self.telegram_worker_thread = threading.Thread(
+            target=self.telegram_worker, name="tricolor-telegram-alerts", daemon=True
+        )
+        self.telegram_worker_thread.start()
         self.protocol("WM_DELETE_WINDOW", self.close)
+        startup_video = os.environ.get("TRICOLOR_VIDEO")
+        if startup_video:
+            self.after(150, lambda: self.load_video(startup_video))
 
     def build_ui(self):
-        header = ctk.CTkFrame(self)
-        header.pack(fill="x", padx=12, pady=10)
-        ctk.CTkLabel(header, text="TRICOLOR AI · OBSERVER", font=("Arial", 23, "bold")).pack(side="left", padx=13)
-        for name, command in [("Ouvrir vidéo", self.open_video), ("Démarrer", self.start),
-                              ("Pause", self.pause), ("Réinitialiser", self.reset)]:
-            ctk.CTkButton(header, text=name, command=command, width=110).pack(side="left", padx=4, pady=8)
-        ctk.CTkLabel(header, text="YOLO :").pack(side="left", padx=(14, 3))
-        ctk.CTkEntry(header, textvariable=self.weights, width=135).pack(side="left")
+        font = "Segoe UI"
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure("Tricolor.TCombobox", font=(font, 11), foreground="#0f172a", fieldbackground="#f8fafc", background="#e2e8f0", padding=7)
+        header = ctk.CTkFrame(self, height=76, corner_radius=0, fg_color=UI["header"])
+        header.pack(fill="x")
+        title_box = ctk.CTkFrame(header, fg_color="transparent")
+        title_box.pack(side="left", padx=24, pady=13)
+        ctk.CTkLabel(title_box, text="TRICOLOR AI", font=(font, 24, "bold"), text_color="#f8fafc").pack(anchor="w")
+        ctk.CTkLabel(title_box, text="Analyse intelligente des flux routiers", font=(font, 12), text_color="#8fa4c4").pack(anchor="w")
+        badges = ctk.CTkFrame(header, fg_color="transparent")
+        badges.pack(side="right", padx=22)
+        ctk.CTkLabel(badges, textvariable=self.backend_status, font=(font, 12, "bold"), fg_color=UI["surface"], corner_radius=8, padx=12, pady=6).pack(side="left", padx=4)
+        ctk.CTkLabel(badges, textvariable=self.gpu_status, font=(font, 12, "bold"), fg_color=UI["teal"], text_color=UI["green_light"], corner_radius=8, padx=12, pady=6).pack(side="left", padx=4)
+        ctk.CTkLabel(badges, textvariable=self.performance_status, font=(font, 12, "bold"), fg_color=UI["purple"], text_color="#bbf7d0", corner_radius=8, padx=12, pady=6).pack(side="left", padx=4)
+
+        controls = ctk.CTkFrame(self, fg_color=UI["panel"], corner_radius=12)
+        controls.pack(fill="x", padx=16, pady=(12, 8))
+        for column in range(9):
+            controls.grid_columnconfigure(column, weight=1 if column < 3 else 0)
+        model_values = self.asset_names({".pt", ".onnx", ".engine"}) or [self.model_choice.get()]
+        video_values = self.asset_names(VIDEO_EXTENSIONS)
+        video_values.extend(discover_camera_sources())
+        if os.environ.get("TRICOLOR_CAMERA_URL"):
+            video_values.insert(0, "Caméra USB (direct)")
+        video_values = video_values or [self.video_choice.get() or "Aucune vidéo"]
+        zone_values = [NO_ZONES, *self.asset_names({".json"})]
+
+        # Rangée 1 : les trois choix qui définissent une analyse.
+        for column, label in enumerate(("Modèle d’inférence", "Vidéo / caméra", "Profil de zones")):
+            ctk.CTkLabel(controls, text=label, font=(font, 12, "bold")).grid(
+                row=0, column=column, padx=(16 if column == 0 else 8, 8), pady=(12, 3), sticky="w"
+            )
+        self.model_menu = ttk.Combobox(controls, textvariable=self.model_choice, values=model_values, state="readonly", style="Tricolor.TCombobox")
+        self.model_menu.bind("<<ComboboxSelected>>", lambda _: self.select_model(self.model_choice.get()))
+        self.model_menu.grid(row=1, column=0, padx=(16, 8), pady=(0, 10), sticky="ew")
+        self.video_menu = ttk.Combobox(controls, textvariable=self.video_choice, values=video_values, state="readonly", style="Tricolor.TCombobox")
+        self.video_menu.bind("<<ComboboxSelected>>", lambda _: self.select_video_source())
+        self.video_menu.grid(row=1, column=1, padx=8, pady=(0, 10), sticky="ew")
+        self.zone_menu = ttk.Combobox(controls, textvariable=self.zone_choice, values=zone_values, state="readonly", style="Tricolor.TCombobox")
+        self.zone_menu.bind("<<ComboboxSelected>>", lambda _: self.load_selected_zones())
+        self.zone_menu.grid(row=1, column=2, padx=8, pady=(0, 10), sticky="ew")
+
+        # Rangée 2 : commandes principales, dans l’ordre d’utilisation.
+        action_specs = [
+            ("Charger la source", self.load_selected_video, UI["teal"]),
+            ("Parcourir le PC", self.open_video, UI["muted"]),
+            ("Démarrer", self.start, UI["green"]),
+            ("Pause", self.pause, "#475569"),
+            ("Réinitialiser", self.reset, UI["purple"]),
+        ]
+        for column, (label, command, color) in enumerate(action_specs):
+            ctk.CTkButton(
+                controls, text=label, command=command, height=36, font=(font, 12, "bold"),
+                fg_color=color, hover_color=UI["green_hover"] if color != "#475569" else "#334155",
+            ).grid(row=2, column=column, padx=(16 if column == 0 else 6, 6), pady=(0, 10), sticky="ew")
+        ctk.CTkButton(
+            controls, textvariable=self.record_button_text, command=self.toggle_recording,
+            height=36, font=(font, 12, "bold"), fg_color="#dc2626", hover_color="#b91c1c",
+        ).grid(row=2, column=5, columnspan=2, padx=6, pady=(0, 10), sticky="ew")
+
+        # Rangée 3 : import persistant et réglages d’annotation regroupés.
+        import_specs = [
+            ("Importer un modèle", self.open_model),
+            ("Importer une vidéo", self.open_video),
+            ("Importer un profil", self.open_zone_profile),
+        ]
+        for column, (label, command) in enumerate(import_specs):
+            ctk.CTkButton(
+                controls, text=label, command=command, height=30, font=(font, 11),
+                fg_color=UI["muted"], hover_color=UI["teal"],
+            ).grid(row=3, column=column, padx=(16 if column == 0 else 8, 8), pady=(0, 10), sticky="ew")
+        ctk.CTkLabel(controls, text="Style d’annotation", font=(font, 11, "bold")).grid(
+            row=3, column=3, padx=8, pady=(0, 3), sticky="w"
+        )
+        self.annotation_menu = ttk.Combobox(
+            controls, textvariable=self.annotation_style,
+            values=["Actuelle", "Boîtes", "Boîtes arrondies", "Points", "Triangles", "Carte de chaleur"],
+            state="readonly", style="Tricolor.TCombobox",
+        )
+        self.annotation_menu.grid(row=4, column=3, padx=8, pady=(0, 10), sticky="ew")
+        ctk.CTkButton(
+            controls, text="Actualiser les caméras", command=lambda: self.refresh_media_choices(self.video_choice.get()),
+            height=30, font=(font, 11), fg_color=UI["muted"], hover_color=UI["teal"],
+        ).grid(row=3, column=5, columnspan=2, padx=6, pady=(0, 10), sticky="ew")
+        ctk.CTkCheckBox(
+            controls, text="Crop par clic", variable=self.crop_click_enabled,
+            command=lambda: self.status.set("Cliquez sur un objet détecté pour afficher son crop." if self.crop_click_enabled.get() else "Crop par clic désactivé."),
+            fg_color=UI["green"], hover_color=UI["green_hover"], font=(font, 11, "bold"),
+        ).grid(row=4, column=4, padx=8, pady=(0, 10), sticky="w")
+        ctk.CTkCheckBox(
+            controls, text="Afficher les trajectoires", variable=self.show_traces,
+            command=lambda: self.status.set("Trajectoires affichées." if self.show_traces.get() else "Trajectoires masquées."),
+            fg_color=UI["green"], hover_color=UI["green_hover"], font=(font, 11, "bold"),
+        ).grid(row=4, column=5, columnspan=2, padx=6, pady=(0, 10), sticky="w")
+        self.annotation_color_button = ctk.CTkButton(
+            controls,
+            textvariable=self.annotation_color_text,
+            command=self.toggle_annotation_color,
+            width=170,
+            height=32,
+            font=(font, 11, "bold"),
+            fg_color=TRAFFIC_GREEN,
+            hover_color=UI["green_hover"],
+            text_color="#06120a",
+        )
+        self.annotation_color_button.grid(row=4, column=7, padx=(6, 16), pady=(0, 10), sticky="e")
+
+        detection_controls = ctk.CTkFrame(controls, fg_color=UI["surface"], corner_radius=8)
+        detection_controls.grid(row=5, column=0, columnspan=9, padx=16, pady=(0, 12), sticky="ew")
+        ctk.CTkLabel(detection_controls, text="Détection", font=(font, 11, "bold")).pack(side="left", padx=(10, 12))
+        ctk.CTkLabel(detection_controls, text="Confiance", font=(font, 11)).pack(side="left", padx=(0, 6))
+        confidence_input = ttk.Spinbox(detection_controls, from_=0.01, to=1.0, increment=0.05, textvariable=self.confidence_var, width=7)
+        confidence_input.pack(side="left", padx=(0, 14), pady=7)
+        for class_name, selected in self.class_selection.items():
+            ctk.CTkCheckBox(detection_controls, text=class_name, variable=selected, width=84, font=(font, 11), fg_color=UI["green"]).pack(side="left", padx=5)
 
         main = ctk.CTkFrame(self, fg_color="transparent")
-        main.pack(fill="both", expand=True, padx=12, pady=4)
-        left = ctk.CTkFrame(main)
-        left.pack(side="left", fill="both", expand=True, padx=(0, 8))
-        self.canvas = Canvas(left, bg="#111e2f", highlightthickness=0)
-        self.canvas.pack(fill="both", expand=True, padx=10, pady=10)
-        self.canvas.bind("<Button-1>", self.click)
+        main.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+        main.grid_columnconfigure(0, weight=1)
+        main.grid_rowconfigure(0, weight=1)
+        left = ctk.CTkFrame(main, fg_color=UI["panel"], corner_radius=12)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        self.canvas = Canvas(left, bg="#07111f", highlightthickness=0)
+        self.canvas.pack(fill="both", expand=True, padx=10, pady=(10, 6))
+        self.canvas.bind("<Button-1>", self.handle_canvas_click)
         self.canvas.bind("<Button-3>", lambda _: self.finish())
         self.canvas.bind("<Configure>", lambda _: self.draw())
 
-        edit = ctk.CTkFrame(left)
-        edit.pack(fill="x", padx=10, pady=8)
-        ctk.CTkOptionMenu(edit, variable=self.direction, values=list(DIRECTIONS), width=68).pack(side="left", padx=4, pady=6)
-        ctk.CTkOptionMenu(edit, variable=self.role, values=["in", "out"], width=72).pack(side="left", padx=4)
-        for name, command in [("Terminer polygone", self.finish), ("Annuler point", self.undo),
-                              ("Effacer zone", self.clear), ("Sauver", self.save),
-                              ("Charger", self.load)]:
-            ctk.CTkButton(edit, text=name, command=command, width=90).pack(side="left", padx=3)
-        ctk.CTkLabel(left, textvariable=self.status, anchor="w").pack(fill="x", padx=12, pady=6)
+        edit = ctk.CTkFrame(left, fg_color=UI["surface"], corner_radius=10)
+        edit.pack(fill="x", padx=10, pady=(0, 6))
+        ctk.CTkLabel(edit, text="Dessin des zones", font=(font, 12, "bold")).pack(side="left", padx=(12, 8))
+        ctk.CTkLabel(edit, text="Direction").pack(side="left", padx=(6, 3))
+        ctk.CTkSegmentedButton(edit, variable=self.direction, values=list(DIRECTIONS), width=150, height=30).pack(side="left", padx=3, pady=8)
+        ctk.CTkLabel(edit, text="Type").pack(side="left", padx=(10, 3))
+        ctk.CTkSegmentedButton(edit, variable=self.role, values=["in", "out"], width=100, height=30).pack(side="left", padx=3)
+        ctk.CTkCheckBox(edit, text="Zone nommée", variable=self.custom_zone_mode, fg_color=UI["green"], hover_color=UI["green_hover"], command=self.toggle_custom_zone_mode).pack(side="left", padx=(10, 3))
+        ctk.CTkCheckBox(edit, text="Tracer une ligne", variable=self.drawing_line, command=self.toggle_line_drawing, fg_color=UI["green"]).pack(side="left", padx=3)
+        ttk.Entry(edit, textvariable=self.custom_zone_name, width=14).pack(side="left", padx=3)
+        ctk.CTkLabel(edit, text="Alerte immobile (s)").pack(side="left", padx=(5, 1))
+        ttk.Spinbox(edit, from_=1, to=3600, increment=1, textvariable=self.stationary_threshold_var, width=5).pack(side="left", padx=2)
+        ctk.CTkLabel(edit, text="classes").pack(side="left", padx=(4, 1))
+        self.zone_class_buttons = {}
+        for class_name in ("car", "truck", "motorcycle", "person", "bus"):
+            selected = ctk.BooleanVar(value=class_name in {"car", "motorcycle"})
+            self.zone_class_buttons[class_name] = selected
+            ctk.CTkCheckBox(edit, text=class_name, variable=selected, width=75, fg_color=UI["green"]).pack(side="left", padx=1)
+        actions = ctk.CTkFrame(left, fg_color="transparent")
+        actions.pack(fill="x", padx=10, pady=(0, 6))
+        ctk.CTkButton(actions, text="Terminer", command=self.finish, width=110, height=32, font=(font, 12, "bold"), fg_color=UI["green"], hover_color=UI["green_hover"]).pack(side="left", padx=4)
+        ctk.CTkButton(actions, text="Annuler", command=self.undo, width=100, height=32, font=(font, 12), fg_color=UI["muted"], hover_color=UI["teal"]).pack(side="left", padx=4)
+        for name, command in [("Effacer", self.clear), ("Sauvegarder", self.save), ("Charger zones", self.load)]:
+            ctk.CTkButton(actions, text=name, command=command, width=100, height=32, font=(font, 11), fg_color=UI["muted"], hover_color=UI["teal"]).pack(side="left", padx=4)
+        ctk.CTkLabel(left, textvariable=self.status, anchor="w", font=(font, 12), text_color="#b8c7df").pack(fill="x", padx=14, pady=(2, 8))
 
-        sidebar = ctk.CTkScrollableFrame(main, width=390)
-        sidebar.pack(side="right", fill="y")
-        ctk.CTkLabel(sidebar, text="TABLEAU DE BORD", font=("Arial", 21, "bold")).pack(pady=12)
+        sidebar = ctk.CTkScrollableFrame(main, width=355, fg_color=UI["panel"], corner_radius=12)
+        sidebar.grid(row=0, column=1, sticky="ns")
+        ctk.CTkLabel(sidebar, text="Tableau de bord", font=(font, 20, "bold")).pack(anchor="w", padx=10, pady=(12, 8))
         self.cards = {}
         for d in DIRECTIONS:
-            card = ctk.CTkFrame(sidebar)
-            card.pack(fill="x", padx=8, pady=5)
-            ctk.CTkLabel(card, text=f"VOIE {d}", font=("Arial", 17, "bold"), text_color=COLORS[d]).pack(anchor="w", padx=12, pady=4)
-            self.cards[d] = ctk.CTkLabel(card, text="Présents 0   |   Attente 0.0 s   |   Sortis 0", font=("Arial", 15))
-            self.cards[d].pack(padx=10, pady=(0, 9))
-        ctk.CTkLabel(sidebar, text="MATRICE ENTRÉE → SORTIE", font=("Arial", 17, "bold")).pack(pady=(12, 5))
-        table = ctk.CTkFrame(sidebar)
+            card = ctk.CTkFrame(sidebar, fg_color=UI["surface"], corner_radius=10, border_width=1, border_color=COLORS[d])
+            card.pack(fill="x", padx=8, pady=4)
+            self.card_frames[d] = card
+            title = ctk.CTkLabel(card, text=f"Voie {d}", font=(font, 14, "bold"), text_color=COLORS[d])
+            title.pack(anchor="w", padx=12, pady=(7, 1))
+            self.card_titles[d] = title
+            self.cards[d] = ctk.CTkLabel(
+                card,
+                text="0 présents\nTemps maximal : 0.0 s\nSortis : 0",
+                font=(font, 12),
+                anchor="w",
+                justify="left",
+                wraplength=310,
+            )
+            self.cards[d].pack(anchor="w", padx=12, pady=(0, 8))
+        ctk.CTkLabel(sidebar, text="Passages par ligne et par classe", font=(font, 14, "bold")).pack(anchor="w", padx=10, pady=(12, 4))
+        self.line_dashboard = ctk.CTkFrame(sidebar, fg_color="transparent")
+        self.line_dashboard.pack(fill="x")
+        ctk.CTkLabel(sidebar, text="Nombre de voitures dans la zone", font=(font, 14, "bold")).pack(anchor="w", padx=10, pady=(14, 5))
+        self.activity_chart = Canvas(sidebar, width=325, height=110, bg=UI["canvas"], highlightthickness=0)
+        self.activity_chart.pack(padx=8)
+        ctk.CTkLabel(sidebar, text="Temps maximal dans la zone", font=(font, 14, "bold")).pack(anchor="w", padx=10, pady=(14, 5))
+        self.wait_chart = Canvas(sidebar, width=325, height=110, bg=UI["canvas"], highlightthickness=0)
+        self.wait_chart.pack(padx=8)
+        self.crossed_label = ctk.CTkLabel(sidebar, text="Véhicules ayant traversé le carrefour : 0", font=(font, 13, "bold"), text_color="#93c5fd")
+        self.crossed_label.pack(anchor="w", padx=10, pady=(14, 2))
+        self.traversal_label = ctk.CTkLabel(sidebar, text="Temps moyen de traversée : 0.0 s", font=(font, 13, "bold"), text_color="#bbf7d0")
+        self.traversal_label.pack(anchor="w", padx=10, pady=(0, 5))
+        self.traversal_chart = Canvas(sidebar, width=325, height=110, bg=UI["canvas"], highlightthickness=0)
+        self.traversal_chart.pack(padx=8)
+        self.congestion_label = ctk.CTkLabel(sidebar, textvariable=self.congestion_status, font=(font, 11, "bold"), text_color="#86efac")
+        self.congestion_label.pack(anchor="w", padx=10, pady=(6, 0))
+
+        ctk.CTkLabel(sidebar, text="Alertes d’immobilité · Telegram", font=(font, 14, "bold")).pack(anchor="w", padx=10, pady=(14, 5))
+        telegram_panel = ctk.CTkFrame(sidebar, fg_color=UI["surface"], corner_radius=10)
+        telegram_panel.pack(fill="x", padx=8)
+        ctk.CTkCheckBox(
+            telegram_panel,
+            text="Rappels automatiques Telegram",
+            variable=self.telegram_alerts_enabled,
+            fg_color=UI["green"],
+            hover_color=UI["green_hover"],
+            command=self.save_control_config,
+        ).pack(anchor="w", padx=10, pady=(8, 4))
+        ctk.CTkButton(
+            telegram_panel,
+            text="Envoyer l’alerte maintenant",
+            command=self.send_manual_stop_alert,
+            height=30,
+            font=(font, 11, "bold"),
+            fg_color="#dc2626",
+            hover_color="#b91c1c",
+        ).pack(fill="x", padx=10, pady=(2, 7))
+        alert_delay_row = ctk.CTkFrame(telegram_panel, fg_color="transparent")
+        alert_delay_row.pack(fill="x", padx=10, pady=2)
+        ctk.CTkLabel(alert_delay_row, text="Délai d’immobilité par défaut (s)", font=(font, 11)).pack(side="left", anchor="w")
+        ttk.Spinbox(alert_delay_row, from_=1, to=3600, increment=1, textvariable=self.stationary_alert_delay_var, width=6).pack(side="right")
+        ctk.CTkLabel(
+            telegram_panel,
+            text="Un seuil réglé sur une zone précise reste prioritaire.",
+            font=(font, 9),
+            text_color="#94a3b8",
+            wraplength=300,
+            justify="left",
+        ).pack(anchor="w", padx=10, pady=(0, 2))
+        reminder_row = ctk.CTkFrame(telegram_panel, fg_color="transparent")
+        reminder_row.pack(fill="x", padx=10, pady=2)
+        ctk.CTkLabel(reminder_row, text="Intervalle des rappels (s, min. 5)", font=(font, 11)).pack(side="left", anchor="w")
+        ttk.Spinbox(reminder_row, from_=5, to=3600, increment=5, textvariable=self.telegram_reminder_interval_var, width=6).pack(side="right")
+        ctk.CTkLabel(telegram_panel, text="Localisation de la caméra", font=(font, 11)).pack(anchor="w", padx=10, pady=(3, 1))
+        ctk.CTkEntry(
+            telegram_panel,
+            textvariable=self.camera_location_var,
+            placeholder_text="Ex. Boulevard du 30 Juin, sens centre-ville",
+        ).pack(fill="x", padx=10, pady=(2, 5))
+        ctk.CTkButton(
+            telegram_panel,
+            text="Enregistrer les réglages d’alerte",
+            command=self.save_control_config,
+            height=28,
+            font=(font, 11),
+            fg_color=UI["teal"],
+            hover_color=UI["green_hover"],
+        ).pack(fill="x", padx=10, pady=(2, 6))
+        ctk.CTkLabel(
+            telegram_panel,
+            textvariable=self.telegram_status_var,
+            font=(font, 10),
+            text_color="#bbf7d0",
+            wraplength=300,
+            justify="left",
+        ).pack(anchor="w", padx=10, pady=(0, 8))
+
+        ctk.CTkLabel(sidebar, text="Configuration adaptative", font=(font, 14, "bold")).pack(anchor="w", padx=10, pady=(14, 5))
+        config_panel = ctk.CTkFrame(sidebar, fg_color=UI["surface"], corner_radius=10)
+        config_panel.pack(fill="x", padx=8)
+        config_fields = [
+            ("Véhicules max / zone", self.max_vehicles_var, "véh."),
+            ("Attente maximale", self.max_wait_var, "s"),
+            ("Vert minimum", self.min_green_var, "s"),
+            ("Vert maximum", self.max_green_var, "s"),
+            ("Temps jaune", self.yellow_time_var, "s"),
+            ("Rouge intégral", self.all_red_time_var, "s"),
+        ]
+        for row, (label, variable, unit) in enumerate(config_fields):
+            ctk.CTkLabel(config_panel, text=label, font=(font, 11)).grid(row=row, column=0, padx=(10, 6), pady=4, sticky="w")
+            entry = ttk.Entry(config_panel, textvariable=variable, width=8, justify="center")
+            entry.grid(row=row, column=1, padx=4, pady=4)
+            self.config_entries.append(entry)
+            ctk.CTkLabel(config_panel, text=unit, width=28, font=(font, 10), text_color="#94a3b8").grid(row=row, column=2, padx=(0, 8), pady=4)
+        ctk.CTkButton(config_panel, text="Enregistrer la configuration", command=self.save_control_config, height=30, font=(font, 11, "bold"), fg_color=UI["teal"], hover_color=UI["green_hover"]).grid(row=len(config_fields), column=0, columnspan=3, padx=10, pady=(8, 10), sticky="ew")
+        ctk.CTkLabel(sidebar, text="Performance", font=(font, 14, "bold")).pack(anchor="w", padx=10, pady=(14, 5))
+        self.performance_chart = Canvas(sidebar, width=325, height=85, bg=UI["canvas"], highlightthickness=0)
+        self.performance_chart.pack(padx=8)
+        ctk.CTkLabel(sidebar, text="Matrice entrée -> sortie", font=(font, 14, "bold")).pack(anchor="w", padx=10, pady=(14, 5))
+        table = ctk.CTkFrame(sidebar, fg_color=UI["surface"])
         table.pack(padx=8, pady=6)
         self.cells = {}
         for j, col in enumerate(("", *DIRECTIONS)):
-            ctk.CTkLabel(table, text=col, width=62).grid(row=0, column=j, padx=2, pady=4)
+            ctk.CTkLabel(table, text=col, width=54, font=(font, 11, "bold")).grid(row=0, column=j, padx=2, pady=4)
         for i, origin in enumerate(DIRECTIONS, 1):
-            ctk.CTkLabel(table, text=origin, width=62, text_color=COLORS[origin]).grid(row=i, column=0)
+            ctk.CTkLabel(table, text=origin, width=54, text_color=COLORS[origin], font=(font, 11, "bold")).grid(row=i, column=0)
             for j, dest in enumerate(DIRECTIONS, 1):
-                cell = ctk.CTkLabel(table, text="0", width=62, fg_color="#203849", corner_radius=5)
+                cell = ctk.CTkLabel(table, text="0", width=54, fg_color=UI["surface_alt"], corner_radius=5, font=(font, 11))
                 cell.grid(row=i, column=j, padx=2, pady=3)
                 self.cells[(origin, dest)] = cell
-        ctk.CTkLabel(sidebar, text="Attente = estimation à partir de\n l'immobilité en pixels/s.\n Pas de commande de feux.", text_color="#d6b773").pack(pady=10)
+        ctk.CTkLabel(sidebar, text="L'attente est estimée par l'immobilité des véhicules.\nCette application n'agit pas sur les feux.", font=(font, 10), text_color="#d6b773", justify="left").pack(anchor="w", padx=10, pady=10)
+
+    def asset_names(self, extensions):
+        if not self.data_dir.exists():
+            return []
+        return sorted(p.name for p in self.data_dir.iterdir() if p.is_file() and p.suffix.lower() in extensions)
+
+    def read_control_config(self):
+        try:
+            if self.config_path.exists():
+                return AdaptiveConfig.model_validate_json(self.config_path.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+        return AdaptiveConfig()
+
+    def control_values(self):
+        return AdaptiveConfig(
+            max_vehicles=int(self.max_vehicles_var.get()),
+            max_wait=float(self.max_wait_var.get()),
+            min_green=float(self.min_green_var.get()),
+            max_green=float(self.max_green_var.get()),
+            yellow_time=float(self.yellow_time_var.get()),
+            all_red_time=float(self.all_red_time_var.get()),
+            telegram_alerts_enabled=bool(self.telegram_alerts_enabled.get()),
+            telegram_reminder_interval=int(self.telegram_reminder_interval_var.get()),
+            stationary_alert_delay=float(self.stationary_alert_delay_var.get().replace(",", ".")),
+            camera_location=self.camera_location_var.get().strip(),
+        )
+
+    def safe_control_values(self):
+        try:
+            return self.control_values()
+        except (TypeError, ValueError):
+            return self.read_control_config()
+
+    def save_control_config(self):
+        try:
+            values = self.control_values()
+            self.config_path.parent.mkdir(parents=True, exist_ok=True)
+            self.config_path.write_text(values.model_dump_json(indent=2), encoding="utf-8")
+            self.status.set(f"Configuration adaptative enregistrée : {self.config_path}")
+            self.dashboard()
+        except ValueError as exc:
+            messagebox.showerror("Configuration", str(exc))
+
+    def is_live_source(self) -> bool:
+        source = str(self.source or "")
+        return source.startswith(("http://", "https://", "rtsp://", "udp://", CAMERA_PREFIX))
+
+    def stationary_threshold(self, zone_name: str) -> float:
+        if zone_name in self.stationary_thresholds:
+            return self.stationary_thresholds[zone_name]
+        try:
+            value = float(self.stationary_alert_delay_var.get().replace(",", "."))
+            return value if math.isfinite(value) and 1.0 <= value <= 3600.0 else 6.0
+        except (TypeError, ValueError):
+            return 6.0
+
+    def telegram_reminder_interval(self) -> int:
+        try:
+            value = int(self.telegram_reminder_interval_var.get())
+            return value if 5 <= value <= 3600 else 20
+        except (TypeError, ValueError):
+            return 20
+
+    def telegram_credentials(self) -> tuple[str, str]:
+        """Lit les identifiants depuis le volume persistant, sans les afficher ni les journaliser."""
+        try:
+            if self.telegram_config_path.is_file():
+                values = json.loads(self.telegram_config_path.read_text(encoding="utf-8"))
+                token = str(values.get("bot_token", "")).strip()
+                chat_id = str(values.get("chat_id", "")).strip()
+                if token and chat_id:
+                    return token, chat_id
+        except (OSError, ValueError, TypeError):
+            LOGGER.warning("Configuration Telegram persistante illisible.")
+        return (
+            os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(),
+            os.environ.get("TELEGRAM_CHAT_ID", "").strip(),
+        )
+
+    def set_telegram_status(self, text: str) -> None:
+        if text == self._last_telegram_status:
+            return
+        self._last_telegram_status = text
+        def update():
+            try:
+                if self.winfo_exists():
+                    self.telegram_status_var.set(text)
+            except Exception:
+                pass
+        try:
+            self.after(0, update)
+        except Exception:
+            pass
+
+    def due_telegram_alerts(self) -> list[dict]:
+        """Retourne les arrêts à notifier, en appliquant le rappel de 20 secondes."""
+        active_ids = set(self.stationary_alerts)
+        for track_id in list(self.telegram_alert_state):
+            if track_id not in active_ids:
+                self.telegram_alert_state.pop(track_id, None)
+        if not self.telegram_alerts_enabled.get():
+            return []
+        source = str(self.source or "")
+        is_video_file = Path(source).suffix.lower() in VIDEO_EXTENSIONS
+        if not self.is_live_source() and not is_video_file:
+            return []
+        if not self.camera_location_var.get().strip():
+            self.set_telegram_status("Saisissez et enregistrez la localisation de la caméra.")
+            return []
+        token, chat_id = self.telegram_credentials()
+        if not token or not chat_id:
+            self.set_telegram_status("Identifiants Telegram absents du volume persistant.")
+            return []
+        now = time.monotonic()
+        return [
+            alert for track_id, alert in self.stationary_alerts.items()
+            if (
+                not self.telegram_alert_state.get(track_id, {}).get("pending", False)
+                and now - self.telegram_alert_state.get(track_id, {}).get("last_enqueued", float("-inf")) >= self.telegram_reminder_interval()
+            )
+        ]
+
+    def enqueue_telegram_alerts(self, annotated_frame: np.ndarray, source_frame: np.ndarray, alerts: list[dict]) -> None:
+        """Transfère des copies de frames au worker sans bloquer l'inférence/UI."""
+        now = time.monotonic()
+        token, chat_id = self.telegram_credentials()
+        for alert in alerts:
+            track_id = int(alert["track_id"])
+            previous_state = self.telegram_alert_state.get(track_id)
+            self.telegram_alert_state[track_id] = {"last_enqueued": now, "pending": True}
+            payload = {
+                "alert": dict(alert),
+                "generation": self.telegram_generation,
+                "annotated_frame": annotated_frame.copy(),
+                "source_frame": source_frame.copy(),
+                "location": self.camera_location_var.get().strip(),
+                "camera": Path(str(self.source or "Caméra")).name,
+                "timestamp": datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z"),
+                "automatic": bool(self.telegram_alerts_enabled.get()),
+                "reminder_interval": self.telegram_reminder_interval(),
+                "token": token,
+                "chat_id": chat_id,
+            }
+            try:
+                self.telegram_queue.put_nowait(payload)
+            except queue.Full:
+                if previous_state is None:
+                    self.telegram_alert_state.pop(track_id, None)
+                else:
+                    self.telegram_alert_state[track_id] = previous_state
+                self.set_telegram_status("File Telegram occupée : l’alerte sera réessayée.")
+                LOGGER.warning("File Telegram pleine ; rappel reporté.")
+                continue
+            if self.telegram_alerts_enabled.get():
+                self.set_telegram_status(f"Alerte envoi · {alert['zone']} · rappel dans {self.telegram_reminder_interval()} s si non dégagé.")
+            else:
+                self.set_telegram_status(f"Alerte manuelle envoi · {alert['zone']}.")
+
+    def send_manual_stop_alert(self) -> None:
+        if not self.last_stop_alerts or self.last_stop_source_frame is None or self.last_stop_annotated_frame is None:
+            self.set_telegram_status("Aucun arrêt confirmé à envoyer pour le moment.")
+            return
+        if not self.camera_location_var.get().strip():
+            self.set_telegram_status("Saisissez la localisation de la caméra avant l’envoi.")
+            return
+        token, chat_id = self.telegram_credentials()
+        if not token or not chat_id:
+            self.set_telegram_status("Identifiants Telegram absents du volume persistant.")
+            return
+        alerts = [dict(alert) for alert in self.last_stop_alerts.values()]
+        alerts = [
+            alert for alert in alerts
+            if not self.telegram_alert_state.get(int(alert["track_id"]), {}).get("pending", False)
+        ]
+        if not alerts:
+            self.set_telegram_status("L’alerte de cet arrêt est déjà en cours d’envoi.")
+            return
+        self.enqueue_telegram_alerts(
+            self.last_stop_annotated_frame,
+            self.last_stop_source_frame,
+            alerts,
+        )
+
+    @staticmethod
+    def encode_jpeg(frame: np.ndarray) -> bytes:
+        ok, encoded = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 88])
+        if not ok:
+            raise RuntimeError("Encodage JPEG impossible pour l’alerte Telegram.")
+        return encoded.tobytes()
+
+    @staticmethod
+    def make_stop_crop(frame: np.ndarray, alert: dict) -> np.ndarray:
+        height, width = frame.shape[:2]
+        x1, y1, x2, y2 = map(int, alert["box"])
+        pad_x = max(24, int((x2 - x1) * 0.45))
+        pad_y = max(24, int((y2 - y1) * 0.45))
+        left, top = max(0, x1 - pad_x), max(0, y1 - pad_y)
+        right, bottom = min(width, x2 + pad_x), min(height, y2 + pad_y)
+        crop = frame[top:bottom, left:right].copy()
+        if crop.size == 0:
+            raise RuntimeError("Le crop du véhicule arrêté est vide.")
+        crop_h, crop_w = crop.shape[:2]
+        local_box = (x1 - left, y1 - top, x2 - left, y2 - top)
+        cv2.rectangle(crop, local_box[:2], local_box[2:], (30, 30, 245), max(3, crop_w // 250), cv2.LINE_AA)
+        label = f"STOP {float(alert['seconds']):.1f} s"
+        scale = max(0.65, min(1.1, crop_w / 650.0))
+        (text_w, text_h), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, scale, 2)
+        center_x = max(0, min(crop_w - text_w - 14, (local_box[0] + local_box[2] - text_w) // 2))
+        center_y = max(0, min(crop_h - text_h - baseline - 8, (local_box[1] + local_box[3] - text_h) // 2))
+        cv2.rectangle(crop, (center_x, center_y), (center_x + text_w + 12, center_y + text_h + baseline + 6), (30, 30, 245), -1)
+        cv2.putText(crop, label, (center_x + 6, center_y + text_h + 1), cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), 2, cv2.LINE_AA)
+        return crop
+
+    def telegram_worker(self) -> None:
+        """Envoie crop + frame complète hors du thread CustomTkinter."""
+        while not self.telegram_worker_stop.is_set():
+            try:
+                payload = self.telegram_queue.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            try:
+                track_id = int(payload["alert"]["track_id"])
+                if (
+                    payload["generation"] != self.telegram_generation
+                    or track_id not in self.telegram_alert_state
+                ):
+                    continue
+                self.send_stop_telegram(payload)
+                LOGGER.info(
+                    "Alerte STOP Telegram envoyée : caméra=%s, zone=%s, durée=%.1f s",
+                    payload["camera"], payload["alert"]["zone"], float(payload["alert"]["seconds"]),
+                )
+                self.set_telegram_status(
+                    f"Alerte STOP envoyée · {payload['alert']['zone']} · "
+                    + (f"rappel dans {payload['reminder_interval']} s si non dégagé." if payload["automatic"] else "envoi manuel.")
+                )
+            except Exception as exc:
+                LOGGER.warning("Échec d’envoi d’une alerte Telegram (%s).", type(exc).__name__)
+                self.set_telegram_status("Échec d’envoi Telegram · nouvelle tentative au prochain rappel.")
+            finally:
+                state = self.telegram_alert_state.get(int(payload["alert"]["track_id"]))
+                if state is not None:
+                    state["pending"] = False
+                self.telegram_queue.task_done()
+
+    def send_stop_telegram(self, payload: dict) -> None:
+        alert = payload["alert"]
+        crop = self.make_stop_crop(payload["source_frame"], alert)
+        crop_bytes = self.encode_jpeg(crop)
+        full_bytes = self.encode_jpeg(payload["annotated_frame"])
+        caption = (
+            "🚨 VÉHICULE IMMOBILE\n"
+            f"Caméra : {payload['camera']}\n"
+            f"Lieu : {payload['location']}\n"
+            f"Zone : {alert['zone']}\n"
+            f"Classe : {alert['class']}\n"
+            f"Immobilité : {float(alert['seconds']):.1f} s\n"
+            f"Heure : {payload['timestamp']}\n"
+            + (
+                f"Rappel automatique toutes les {payload['reminder_interval']} s tant que l’arrêt persiste."
+                if payload["automatic"]
+                else "Alerte déclenchée manuellement."
+            )
+        )
+        media = [
+            {"type": "photo", "media": "attach://stop_crop.jpg", "caption": caption},
+            {"type": "photo", "media": "attach://full_frame.jpg"},
+        ]
+        response = requests.post(
+            f"https://api.telegram.org/bot{payload['token']}/sendMediaGroup",
+            data={"chat_id": payload["chat_id"], "media": json.dumps(media, ensure_ascii=False)},
+            files={
+                "stop_crop.jpg": ("stop_crop.jpg", crop_bytes, "image/jpeg"),
+                "full_frame.jpg": ("full_frame.jpg", full_bytes, "image/jpeg"),
+            },
+            timeout=20,
+        )
+        response.raise_for_status()
+        result = response.json()
+        if not result.get("ok"):
+            raise RuntimeError("L’API Telegram a refusé le groupe d’images.")
+
+    def backend_name(self):
+        suffix = Path(self.weights.get()).suffix.lower().lstrip(".") or "pt"
+        return f"Backend · {suffix.upper()}"
+
+    def report_error(self, context: str, error) -> None:
+        """Gestion uniforme : journalisation backend + message discret dans le statut."""
+        LOGGER.exception("%s: %s", context, error)
+        self.status.set(f"{context} indisponible — détail enregistré dans les logs.")
+
+    def select_model(self, name):
+        path = self.data_dir / name
+        self.pause()
+        self.weights.set(str(path))
+        self.model = None
+        self.backend_status.set(self.backend_name())
+        self.status.set(f"Modèle sélectionné : {name}")
+
+    def load_selected_video(self):
+        if self.video_choice.get().startswith(CAMERA_PREFIX):
+            camera_name = self.video_choice.get()
+            if camera_name == "Caméra USB (direct)":
+                camera_url = os.environ.get("TRICOLOR_CAMERA_URL")
+                if not camera_url:
+                    self.report_error("Caméra", "Adresse de caméra réseau non configurée.")
+                    return
+                self.load_video(camera_url, self.selected_zone_path())
+                return
+            self.load_video(camera_name, self.selected_zone_path())
+            return
+        path = self.data_dir / self.video_choice.get()
+        if not path.exists():
+            messagebox.showerror("Vidéo", "La vidéo sélectionnée est introuvable.")
+            return
+        self.load_video(str(path), self.selected_zone_path())
+
+    def selected_zone_path(self):
+        """Retourne le profil choisi, ou une chaîne vide pour Sans zones."""
+        if self.zone_choice.get() == NO_ZONES:
+            return ""
+        path = self.data_dir / self.zone_choice.get()
+        return str(path) if path.exists() else None
+
+    def select_video_source(self):
+        """Charge immédiatement la vidéo choisie dans la liste des sources."""
+        name = self.video_choice.get()
+        if name.startswith(CAMERA_PREFIX):
+            self.sync_zone_choice(name)
+            self.load_selected_video()
+            return
+        path = self.data_dir / name
+        if not path.exists() or path.suffix.lower() not in VIDEO_EXTENSIONS:
+            self.status.set("Sélectionnez une source vidéo valide.")
+            return
+        self.sync_zone_choice(name)
+        self.load_video(str(path), self.selected_zone_path())
+
+    def sync_zone_choice(self, video_name):
+        """Associe automatiquement le profil portant le nom de la vidéo."""
+        if video_name.startswith(CAMERA_PREFIX):
+            self.zone_choice.set("zones_camera_usb.json")
+            self.status.set("Profil associé automatiquement : zones_camera_usb.json")
+            return
+        stem = Path(video_name).stem.lower()
+        rotated_video2 = (
+            Path(video_name).name.lower() == "video2.mp4"
+            and os.environ.get("TRICOLOR_ROTATE", "").lower() == "clockwise"
+        )
+        expected = "zones_video2_horizontal.json" if rotated_video2 else f"zones_{stem}.json"
+        available = self.asset_names({".json"})
+        match = next((name for name in available if name.lower() == expected), None)
+        if match:
+            self.zone_choice.set(match)
+            self.status.set(f"Profil associé automatiquement : {match}")
+        else:
+            self.zone_choice.set(NO_ZONES)
+            self.status.set("Aucun profil associé : la vidéo sera traitée sans zones.")
+
+    def load_selected_zones(self):
+        if self.zone_choice.get() == NO_ZONES:
+            self.zones = {d: {"in": [], "out": []} for d in DIRECTIONS}
+            self.zones_enabled = False
+            self.draft = []
+            self.reset()
+            self.draw()
+            self.status.set("Traitement sans zones activé.")
+            return
+        path = self.data_dir / self.zone_choice.get()
+        if not path.exists():
+            messagebox.showerror("Zones", "Le profil de zones sélectionné est introuvable.")
+            return
+        if self.frame is not None:
+            self.load_zones(path)
+
+    def toggle_recording(self):
+        if self.writer is not None:
+            self.stop_recording()
+            return
+        if self.frame is None or self.cap is None:
+            messagebox.showinfo("Enregistrement", "Chargez une vidéo avant de démarrer l'enregistrement.")
+            return
+        export_dir = Path(os.environ.get("TRICOLOR_EXPORT_DIR", "/data/outputs"))
+        export_dir.mkdir(parents=True, exist_ok=True)
+        stem = Path(self.source).stem if self.source else "video"
+        timestamp = time.strftime("%Y%m%d_%H%M%S")
+        self.recording_path = export_dir / f"{stem}_traitee_{timestamp}.mp4"
+        height, width = self.frame.shape[:2]
+        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+        self.writer = cv2.VideoWriter(str(self.recording_path), fourcc, self.fps, (width, height))
+        if not self.writer.isOpened():
+            self.writer.release()
+            self.writer = None
+            messagebox.showerror("Enregistrement", "Impossible de créer le fichier vidéo.")
+            return
+        self.record_button_text.set("Arrêter l'enregistrement")
+        self.status.set(f"Enregistrement en cours : {self.recording_path.name}")
+
+    def stop_recording(self):
+        if self.writer is None:
+            return
+        self.writer.release()
+        self.writer = None
+        self.record_button_text.set("Enregistrer vidéo")
+        if self.recording_path:
+            self.status.set(f"Vidéo enregistrée : {self.recording_path}")
 
     def open_video(self):
-        filename = filedialog.askopenfilename(filetypes=[("Vidéos", "*.mp4 *.avi *.mov *.mkv"), ("Tous", "*.*")])
-        if not filename: return
+        # Les téléchargements du PC sont montés en lecture seule dans le conteneur.
+        # L’import les copie ensuite vers /data, le volume persistant de l’application.
+        downloads_dir = Path("/host/Downloads")
+        browse_dir = downloads_dir if downloads_dir.is_dir() else Path("/host")
+        filename = filedialog.askopenfilename(
+            initialdir=str(browse_dir),
+            title="Sélectionner une vidéo du PC",
+            filetypes=[
+                ("Vidéos", "*.mp4 *.avi *.mov *.mkv *.webm *.m4v *.ts"),
+                ("Tous les fichiers", "*.*"),
+            ],
+        )
+        if not filename:
+            return
+        if Path(filename).suffix.lower() not in VIDEO_EXTENSIONS:
+            messagebox.showwarning("Source vidéo", "Sélectionnez un fichier vidéo, pas une image.")
+            return
+        try:
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+            destination = self.data_dir / Path(filename).name
+            if Path(filename).resolve() != destination.resolve():
+                shutil.copy2(filename, destination)
+            self.refresh_media_choices(destination.name)
+            self.sync_zone_choice(destination.name)
+            self.load_video(str(destination), "" if self.zone_choice.get() == NO_ZONES else None)
+        except OSError as exc:
+            messagebox.showerror("Import du média", f"Impossible d'importer le fichier :\n{exc}")
+
+    def import_to_data(self, filename):
+        """Copie un fichier du PC vers le volume Docker persistant."""
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        destination = self.data_dir / Path(filename).name
+        if Path(filename).resolve() != destination.resolve():
+            shutil.copy2(filename, destination)
+        return destination
+
+    def open_model(self):
+        filename = filedialog.askopenfilename(
+            initialdir="/host",
+            title="Importer un modèle depuis le PC",
+            filetypes=[("Modèles YOLO", "*.pt *.onnx *.engine"), ("Tous les fichiers", "*.*")],
+        )
+        if not filename:
+            return
+        try:
+            destination = self.import_to_data(filename)
+            values = self.asset_names({".pt", ".onnx", ".engine"})
+            self.model_menu.configure(values=values)
+            self.model_choice.set(destination.name)
+            self.select_model(destination.name)
+            self.status.set(f"Modèle importé dans le volume persistant : {destination.name}")
+        except OSError as exc:
+            messagebox.showerror("Import du modèle", str(exc))
+
+    def open_zone_profile(self):
+        filename = filedialog.askopenfilename(
+            initialdir="/host",
+            title="Importer un profil de zones depuis le PC",
+            filetypes=[("Profils de zones JSON", "*.json"), ("Tous les fichiers", "*.*")],
+        )
+        if not filename:
+            return
+        try:
+            destination = self.import_to_data(filename)
+            values = self.asset_names({".json"})
+            self.zone_menu.configure(values=values)
+            self.zone_choice.set(destination.name)
+            self.load_zones(destination)
+            self.status.set(f"Profil de zones importé : {destination.name}")
+        except OSError as exc:
+            messagebox.showerror("Import des zones", str(exc))
+
+    def refresh_media_choices(self, selected=None):
+        values = self.asset_names(VIDEO_EXTENSIONS)
+        values.extend(discover_camera_sources())
+        if os.environ.get("TRICOLOR_CAMERA_URL"):
+            values.insert(0, "Caméra USB (direct)")
+        self.video_menu.configure(values=values)
+        if selected:
+            self.video_choice.set(selected)
+
+    def load_video(self, filename, zones_path=None):
         self.pause()
         if self.cap: self.cap.release()
-        capture = cv2.VideoCapture(filename)
+        source_text = str(filename)
+        source_kind = "camera" if source_text.startswith(CAMERA_PREFIX) else "url" if source_text.startswith(("http://", "https://", "rtsp://", "udp://")) else "file"
+        try:
+            SourceSpec(kind=source_kind, value=source_text)
+        except Exception as exc:
+            self.report_error("Source", exc)
+            return
+        capture, decoder_name = open_video_capture(filename)
         ok, frame = capture.read()
         if not ok:
             capture.release()
-            messagebox.showerror("Vidéo", "Lecture impossible")
+            self.report_error("Lecture média", f"Impossible d'ouvrir {filename}")
             return
         self.cap, self.source, self.frame = capture, filename, frame
         fps = capture.get(cv2.CAP_PROP_FPS)
         self.fps = fps if math.isfinite(fps) and fps >= 1 else 25.0
+        self.status.set(f"Média chargé avec {decoder_name} : {Path(filename).name}")
         self.index = 0
         self.reset()
         self.draw()
+        no_zones = zones_path == ""
+        if no_zones:
+            self.zones = {d: {"in": [], "out": []} for d in DIRECTIONS}
+            self.zones_enabled = False
+            self.zone_choice.set(NO_ZONES)
+            self.startup_zones_loaded = True
+            self.reset()
+        startup_zones = None if no_zones else (zones_path or os.environ.get("TRICOLOR_ZONES"))
+        if startup_zones and (zones_path or not self.startup_zones_loaded):
+            self.load_zones(startup_zones)
+            self.zone_choice.set(Path(startup_zones).name)
+            self.startup_zones_loaded = True
+        if os.environ.get("TRICOLOR_AUTOSTART") == "1":
+            self.after(250, self.start)
 
     def transform(self):
         if self.frame is None: return 1, 0, 0
@@ -138,14 +1345,192 @@ class Demo(ctk.CTk):
         x, y = (event.x-ox)/scale, (event.y-oy)/scale
         h, w = self.frame.shape[:2]
         if 0 <= x < w and 0 <= y < h:
+            if self.drawing_line.get():
+                self.draft.append([round(x, 2), round(y, 2)])
+                if len(self.draft) == 2:
+                    name = self.next_drawing_name("Ligne", self.count_lines)
+                    self.count_lines[name] = tuple(tuple(point) for point in self.draft)
+                    self.line_counters[name] = sv.LineZone(
+                        start=sv.Point(x=int(self.count_lines[name][0][0]), y=int(self.count_lines[name][0][1])),
+                        end=sv.Point(x=int(self.count_lines[name][1][0]), y=int(self.count_lines[name][1][1])),
+                    )
+                    self.status.set(f"Ligne de comptage créée : {name}")
+                    self.custom_zone_name.set(self.next_drawing_name("Ligne", self.count_lines))
+                    self.draft = []
+                    self.draw()
+                    return
+                self.draw()
+                return
             self.draft.append([round(x, 2), round(y, 2)])
             self.draw()
 
+    def toggle_line_drawing(self):
+        self.draft = []
+        if self.drawing_line.get():
+            self.custom_zone_name.set(self.next_drawing_name("Ligne", self.count_lines))
+        self.status.set("Cliquez deux points pour placer la ligne de comptage." if self.drawing_line.get() else "Dessin de ligne terminé.")
+        self.draw()
+
+    @staticmethod
+    def next_drawing_name(prefix, items):
+        """Retourne le prochain nom numéroté libre, sans écraser un tracé existant."""
+        used = {str(name).strip().casefold() for name in items}
+        index = 1
+        while f"{prefix} {index}".casefold() in used:
+            index += 1
+        return f"{prefix} {index}"
+
+    def handle_canvas_click(self, event):
+        """Sélectionne un objet suivi, sinon conserve le dessin des zones."""
+        if not self.crop_click_enabled.get() or self.tracked_for_click is None:
+            self.click(event)
+            return
+        if self.frame is None:
+            return
+        scale, ox, oy = self.transform()
+        x, y = (event.x - ox) / scale, (event.y - oy) / scale
+        detections = self.tracked_for_click
+        if detections.tracker_id is None:
+            self.status.set("Aucun objet suivi à sélectionner.")
+            return
+        self.selected_track_id = None
+        for index, box in enumerate(detections.xyxy):
+            x1, y1, x2, y2 = map(float, box)
+            if x1 <= x <= x2 and y1 <= y <= y2:
+                track_id = int(detections.tracker_id[index])
+                if track_id >= 0:
+                    self.selected_track_id = track_id
+                    self.status.set(f"Objet #{track_id} sélectionné : crop actif.")
+                    self.draw()
+                    return
+        self.status.set("Cliquez directement sur un objet détecté.")
+
+    def toggle_custom_zone_mode(self):
+        if self.custom_zone_mode.get():
+            self.custom_zone_name.set(self.next_drawing_name("Zone", self.custom_zones))
+            self.status.set("Mode zone nommée : donnez un nom puis dessinez un polygone.")
+        else:
+            self.status.set("Mode intersection : sélectionnez N, S, E ou O et in/out.")
+
+    def add_selected_crop(self, image, detections):
+        """Ajoute le crop de l'objet sélectionné dans l'angle supérieur droit."""
+        alert_crop = any(alert["track_id"] == self.selected_track_id for alert in self.stationary_alerts.values())
+        if alert_crop:
+            return image
+        if (not self.crop_click_enabled.get() and not alert_crop) or self.selected_track_id is None:
+            return image
+        if detections is None or detections.tracker_id is None:
+            return image
+        indexes = [i for i, tid in enumerate(detections.tracker_id) if int(tid) == self.selected_track_id]
+        if not indexes:
+            self.selected_track_id = None
+            return image
+        x1, y1, x2, y2 = map(int, detections.xyxy[indexes[0]])
+        h, w = image.shape[:2]
+        pad = 8
+        crop = image[max(0, y1 - pad):min(h, y2 + pad), max(0, x1 - pad):min(w, x2 + pad)]
+        if crop.size == 0:
+            return image
+        ch, cw = crop.shape[:2]
+        scale = min(self.crop_size[0] / max(1, cw), self.crop_size[1] / max(1, ch))
+        crop = cv2.resize(crop, (max(1, int(cw * scale)), max(1, int(ch * scale))), interpolation=cv2.INTER_AREA)
+        margin = 10
+        oy, ox = margin, max(margin, w - crop.shape[1] - margin)
+        ey, ex = oy + crop.shape[0], ox + crop.shape[1]
+        if ey <= h and ex <= w:
+            image[oy:ey, ox:ex] = crop
+            cv2.rectangle(image, (ox - 3, oy - 3), (ex + 3, ey + 3), (80, 230, 80), 3)
+            cv2.putText(image, f"#{self.selected_track_id}", (ox, max(18, oy - 7)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (80, 230, 80), 2, cv2.LINE_AA)
+        return image
+
+    def add_stationary_alert_crop(self, image):
+        """Affiche chaque objet immobile dans sa propre vignette de crop."""
+        if not self.stationary_alerts:
+            return image
+        h, w = image.shape[:2]
+        alerts = sorted(self.stationary_alerts.values(), key=lambda alert: alert["track_id"])
+        crop_source = image.copy()
+        count = len(alerts)
+        columns = 1 if count == 1 else (2 if count <= 4 else 3)
+        rows = math.ceil(count / columns)
+        margin, gap = 8, 8
+        panel_w = min(480 if count == 1 else 420, (w - 2 * margin - (columns - 1) * gap) // columns)
+        panel_h = min(320 if count == 1 else 260, (h - 2 * margin - (rows - 1) * gap) // rows)
+        if panel_w < 80 or panel_h < 70:
+            return image
+        header_h = min(30, max(22, panel_h // 5))
+        view_w, view_h = panel_w - 8, panel_h - header_h - 8
+
+        for index, alert in enumerate(alerts):
+            x1, y1, x2, y2 = map(int, alert["box"])
+            pad_x = max(12, int((x2 - x1) * 0.45))
+            pad_y = max(12, int((y2 - y1) * 0.45))
+            x1, x2 = max(0, x1 - pad_x), min(w, x2 + pad_x)
+            y1, y2 = max(0, y1 - pad_y), min(h, y2 + pad_y)
+            crop = crop_source[y1:y2, x1:x2]
+            if crop.size == 0:
+                continue
+            scale = min(view_w / crop.shape[1], view_h / crop.shape[0])
+            zoom = cv2.resize(
+                crop,
+                (max(1, int(crop.shape[1] * scale)), max(1, int(crop.shape[0] * scale))),
+                interpolation=cv2.INTER_CUBIC if scale >= 1 else cv2.INTER_AREA,
+            )
+            column, row = index % columns, index // columns
+            ox = margin + column * (panel_w + gap)
+            oy = margin + row * (panel_h + gap)
+            image[oy:oy + panel_h, ox:ox + panel_w] = (18, 18, 18)
+            image[oy:oy + header_h, ox:ox + panel_w] = (30, 30, 220)
+            title = f"STOP {alert['seconds']:.1f} s"
+            cv2.putText(
+                image,
+                title[:54],
+                (ox + 6, oy + header_h - 7),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.42,
+                (255, 255, 255),
+                1,
+                cv2.LINE_AA,
+            )
+            zx, zy = ox + 4, oy + header_h + 4
+            image[zy:zy + zoom.shape[0], zx:zx + zoom.shape[1]] = zoom
+            cv2.rectangle(image, (ox, oy), (ox + panel_w - 1, oy + panel_h - 1), (30, 30, 245), 3)
+        return image
+
     def finish(self):
+        if self.drawing_line.get():
+            self.status.set("Une ligne nécessite exactement deux points.")
+            return
         if len(self.draft) < 3:
             messagebox.showinfo("Polygone", "Tracer au moins trois sommets.")
             return
-        self.zones[self.direction.get()][self.role.get()] = self.draft[:]
+        if self.custom_zone_mode.get():
+            name = self.custom_zone_name.get().strip()
+            if not name:
+                messagebox.showinfo("Zone nommée", "Donnez un nom à la zone.")
+                return
+            self.custom_zones[name] = self.draft[:]
+            classes = {name for name, selected in self.zone_class_buttons.items() if selected.get()}
+            aliases = {"moto": "motorcycle", "motorbike": "motorcycle", "men": "person", "human": "person"}
+            self.custom_zone_class_filters[name] = {aliases.get(c, c) for c in classes} or set(VEHICLES) | {"person"}
+            self.custom_zone_metrics.setdefault(name, ZoneMetrics(direction="N"))
+            try:
+                threshold = float(self.stationary_threshold_var.get())
+                if not math.isfinite(threshold) or threshold <= 0:
+                    raise ValueError("Le seuil doit être supérieur à zéro.")
+                self.stationary_thresholds[name] = threshold
+            except ValueError as exc:
+                self.custom_zones.pop(name, None)
+                self.custom_zone_class_filters.pop(name, None)
+                self.status.set(f"Seuil d’immobilité invalide : {exc}")
+                self.draft = []
+                self.draw()
+                return
+            self.zones_enabled = True
+            self.status.set(f"Zone nommée enregistrée : {name}")
+            self.custom_zone_name.set(self.next_drawing_name("Zone", self.custom_zones))
+        else:
+            self.zones[self.direction.get()][self.role.get()] = self.draft[:]
         self.draft = []
         self.reset()
         self.draw()
@@ -155,30 +1540,87 @@ class Demo(ctk.CTk):
         self.draw()
 
     def clear(self):
-        self.zones[self.direction.get()][self.role.get()] = []
+        if self.custom_zone_mode.get():
+            self.custom_zones.pop(self.custom_zone_name.get().strip(), None)
+            self.custom_zone_class_filters.pop(self.custom_zone_name.get().strip(), None)
+            self.custom_zone_metrics.pop(self.custom_zone_name.get().strip(), None)
+        else:
+            self.zones[self.direction.get()][self.role.get()] = []
         self.draft = []
         self.reset()
         self.draw()
 
     def save(self):
         if self.frame is None: return
-        path = filedialog.asksaveasfilename(defaultextension=".json")
+        default_name = f"zones_{Path(str(self.source)).stem}.json" if self.source else "zones.json"
+        path = filedialog.asksaveasfilename(
+            initialdir=str(self.data_dir),
+            initialfile=default_name,
+            defaultextension=".json",
+            filetypes=[("Profil de zones JSON", "*.json")],
+        )
         if path:
             h,w = self.frame.shape[:2]
-            Path(path).write_text(json.dumps({"size":[w,h],"zones":self.zones}, indent=2), encoding="utf-8")
+            Path(path).write_text(json.dumps({"size":[w,h],"zones":self.zones,"custom_zones":self.custom_zones,"custom_zone_classes":{k: sorted(v) for k,v in self.custom_zone_class_filters.items()},"stationary_thresholds":self.stationary_thresholds,"count_lines":self.count_lines}, indent=2), encoding="utf-8")
+            values = self.asset_names({".json"})
+            self.zone_menu.configure(values=values)
+            self.zone_choice.set(Path(path).name)
+            self.status.set(f"Zones sauvegardées dans le volume persistant : {Path(path).name}")
 
     def load(self):
-        path = filedialog.askopenfilename(filetypes=[("JSON", "*.json")])
+        path = filedialog.askopenfilename(initialdir="/host", filetypes=[("JSON", "*.json")])
         if not path: return
         try:
-            data = json.loads(Path(path).read_text(encoding="utf-8"))
-            if self.frame is not None and data["size"] != [self.frame.shape[1], self.frame.shape[0]]:
-                raise ValueError("Résolution vidéo différente de celle du fichier JSON.")
+            destination = self.import_to_data(path)
+            self.zone_menu.configure(values=self.asset_names({".json"}))
+            self.zone_choice.set(destination.name)
+            self.load_zones(destination)
+        except OSError as exc:
+            messagebox.showerror("Import des zones", str(exc))
+
+    def load_zones(self, path):
+        try:
+            profile = ZoneProfile.model_validate_json(Path(path).read_text(encoding="utf-8"))
+            data = profile.model_dump()
+            source_w, source_h = profile.size
+            target_w = target_h = None
+            if self.frame is not None:
+                target_h, target_w = self.frame.shape[:2]
             for d in DIRECTIONS:
                 for role in ("in","out"):
                     points = data["zones"][d][role]
-                    if any(len(p) != 2 for p in points): raise ValueError("Sommet invalide")
+                    # Les vidéos n'ont pas toujours la même résolution. On
+                    # adapte les sommets du profil à l'image courante au lieu
+                    # de provoquer une erreur de broadcasting du masque.
+                    if source_w > 0 and source_h > 0 and target_w and target_h and (source_w, source_h) != (target_w, target_h):
+                        sx, sy = target_w / source_w, target_h / source_h
+                        data["zones"][d][role] = [[round(float(x) * sx, 2), round(float(y) * sy, 2)] for x, y in points]
+            if source_w > 0 and source_h > 0 and target_w and target_h and (source_w, source_h) != (target_w, target_h):
+                sx, sy = target_w / source_w, target_h / source_h
+                data["custom_zones"] = {
+                    name: [[round(float(x) * sx, 2), round(float(y) * sy, 2)] for x, y in points]
+                    for name, points in data.get("custom_zones", {}).items()
+                }
+                data["count_lines"] = {
+                    name: [[round(float(x) * sx, 2), round(float(y) * sy, 2)] for x, y in points]
+                    for name, points in data.get("count_lines", {}).items()
+                }
             self.zones = data["zones"]
+            self.custom_zones = {str(name): points for name, points in data.get("custom_zones", {}).items()}
+            self.stationary_thresholds = {str(name): float(value) for name, value in data.get("stationary_thresholds", {}).items()}
+            for name in self.custom_zones:
+                self.stationary_thresholds.setdefault(name, 6.0)
+            self.count_lines = {str(name): tuple(tuple(point) for point in points) for name, points in data.get("count_lines", {}).items()}
+            self.line_counters = {
+                name: sv.LineZone(
+                    start=sv.Point(x=int(points[0][0]), y=int(points[0][1])),
+                    end=sv.Point(x=int(points[1][0]), y=int(points[1][1])),
+                )
+                for name, points in self.count_lines.items()
+            }
+            self.custom_zone_class_filters = {str(name): set(values) for name, values in data.get("custom_zone_classes", {}).items()}
+            self.custom_zone_metrics = {name: ZoneMetrics(direction="N") for name in self.custom_zones}
+            self.zones_enabled = True
             self.draft = []
             self.reset()
             self.draw()
@@ -187,68 +1629,328 @@ class Demo(ctk.CTk):
 
     def reset(self):
         self.tracks = {}
+        self.stationary_alerts = {}
+        self.telegram_alert_state = {}
+        self.telegram_generation += 1
+        self.last_stop_source_frame = None
+        self.last_stop_annotated_frame = None
+        self.last_stop_alerts = {}
+        self.last_stop_capture_monotonic = 0.0
+        self.tracked_for_click = None
+        self.selected_track_id = None
         self.routes = defaultdict(set)
+        self.traversal_history.clear()
+        self.total_crossed_vehicles = 0
+        self.average_traversal_seconds = 0.0
         self.tracker = None
-        self.present = {d: 0 for d in DIRECTIONS}
-        self.wait = {d: 0.0 for d in DIRECTIONS}
+        self.rebuild_zone_detectors()
+        self.trace_annotator = sv.TraceAnnotator(
+            color=sv.Color.from_hex(TRAFFIC_RED if self.annotation_red.get() else TRAFFIC_GREEN),
+            position=sv.Position.CENTER,
+            trace_length=50,
+            thickness=3,
+            color_lookup=sv.ColorLookup.CLASS,
+        )
+        for metrics in self.zone_metrics.values():
+            metrics.reset()
         self.dashboard()
+
+    def rebuild_zone_detectors(self):
+        """Construit les PolygonZone Supervision sur toute la résolution vidéo."""
+        self.zone_detectors = {d: {"in": None, "out": None} for d in DIRECTIONS}
+        self.custom_zone_detectors = {}
+        if self.frame is None:
+            return
+        height, width = self.frame.shape[:2]
+        for direction in DIRECTIONS:
+            for role in ("in", "out"):
+                points = self.zones[direction][role]
+                if len(points) < 3:
+                    continue
+                polygon = np.asarray(points, dtype=np.int32)
+                # PolygonZone utilise parfois le point bas égal à height.
+                # Une bordure supplémentaire dans le masque évite l'index
+                # hors limites tout en gardant la résolution de l'image.
+                polygon[:, 0] = np.clip(polygon[:, 0], 0, width)
+                polygon[:, 1] = np.clip(polygon[:, 1], 0, height)
+                detector = sv.PolygonZone(
+                    polygon=polygon,
+                    triggering_anchors=(sv.Position.BOTTOM_CENTER,),
+                )
+                # Supervision 0.25 dimensionne normalement le masque sur les maxima
+                # du polygone. On l'étend à l'image entière pour éviter tout clipping.
+                detector.frame_resolution_wh = (width, height)
+                detector.mask = sv.polygon_to_mask(polygon=polygon, resolution_wh=(width + 1, height + 1))
+                self.zone_detectors[direction][role] = detector
+        for name, points in self.custom_zones.items():
+            if len(points) < 3:
+                continue
+            polygon = np.asarray(points, dtype=np.int32)
+            polygon[:, 0] = np.clip(polygon[:, 0], 0, width)
+            polygon[:, 1] = np.clip(polygon[:, 1], 0, height)
+            detector = sv.PolygonZone(polygon=polygon, triggering_anchors=(sv.Position.BOTTOM_CENTER,))
+            detector.frame_resolution_wh = (width, height)
+            detector.mask = sv.polygon_to_mask(polygon=polygon, resolution_wh=(width + 1, height + 1))
+            self.custom_zone_detectors[name] = detector
 
     def pause(self):
         self.running = False
+        if self.tick_job is not None:
+            try:
+                self.after_cancel(self.tick_job)
+            except Exception:
+                pass
+            self.tick_job = None
 
     def start(self):
         if self.cap is None:
             messagebox.showinfo("Vidéo", "Ouvrir une vidéo d'abord.")
             return
         missing = [f"{d}/{role}" for d in DIRECTIONS for role in ("in","out") if len(self.zones[d][role]) < 3]
-        if missing:
+        has_custom_zone = bool(self.custom_zones)
+        is_live_camera = bool(self.source and str(self.source).startswith(("http://", "https://")))
+        # Un profil explicitement "Sans zones" autorise l'inférence seule.
+        # La validation des 8 polygones reste active uniquement pour un profil de zones.
+        if missing and self.zones_enabled and not has_custom_zone and not is_live_camera:
             messagebox.showwarning("Zones", "Dessiner 4 entrées et 4 sorties : "+", ".join(missing))
             return
+        if missing and not self.zones_enabled:
+            self.status.set("Inférence sans zones : métriques de zones en attente d'un profil.")
+        elif missing and is_live_camera:
+            self.status.set("Caméra en direct : inférence active, dessinez les zones pour activer les métriques.")
+        self.pause()
+        self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+        ok, first_frame = self.cap.read()
+        if not ok:
+            messagebox.showerror("Vidéo", "Impossible de relancer la vidéo depuis le début.")
+            return
+        self.frame = first_frame
+        self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+        self.index = 0
+        self.processing_fps = 0.0
+        self.gpu_util = 0
+        self.perf_history.clear()
+        self.reset()
         if self.model is None:
-            try: self.model = YOLO(self.weights.get().strip() or "yolo26n.pt")
+            try:
+                if not torch.cuda.is_available():
+                    raise RuntimeError("CUDA n'est pas disponible dans le conteneur.")
+                model_path = self.weights.get().strip() or "yolo26n.pt"
+                self.model = YOLO(model_path, task="detect")
+                if Path(model_path).suffix.lower() == ".pt":
+                    self.model.to("cuda:0")
             except Exception as exc:
                 messagebox.showerror("YOLO", str(exc))
                 return
-        if self.tracker is None: self.tracker = sv.ByteTrack()
+        if self.tracker is None: self.tracker = sv.ByteTrack(track_activation_threshold=0.1)
         if not self.running:
             self.running = True
-            self.after(1, self.tick)
+            self.tick_job = self.after(1, self.tick)
+
+    def toggle_annotation_color(self):
+        """Bascule les annotations d’objet entre vert vif et rouge vif."""
+        self.annotation_red.set(not self.annotation_red.get())
+        self.apply_annotation_colors()
+        color_name = "rouge vif" if self.annotation_red.get() else "vert"
+        self.annotation_color_text.set(f"Annotations : {color_name}")
+        self.status.set(f"Couleur des annotations d’objet : {color_name}.")
+        self.draw()
+
+    def apply_annotation_colors(self):
+        override = self.annotation_red.get()
+        active_color = TRAFFIC_RED if override else TRAFFIC_GREEN
+        colors = {
+            name: active_color if override else base_color
+            for name, base_color in self.base_class_annotation_colors.items()
+        }
+        self.class_annotation_colors = colors
+        green = sv.Color.from_hex(active_color)
+        class_names = ("car", "truck", "motorcycle", "motorbike", "bike", "person", "bus")
+        self.box_annotators = {
+            mode: {
+                name: (
+                    sv.DotAnnotator(color=sv.Color.from_hex(colors[name]), radius=8, outline_thickness=2)
+                    if mode == "Points"
+                    else annotator(color=sv.Color.from_hex(colors[name]), thickness=4)
+                )
+                for name in class_names
+            }
+            for mode, annotator in (
+                ("Boîtes", sv.BoxAnnotator),
+                ("Boîtes arrondies", sv.RoundBoxAnnotator),
+                ("Points", sv.DotAnnotator),
+            )
+        }
+        self.no_zone_box_annotators = {
+            "Boîtes": sv.BoxAnnotator(color=green, thickness=4),
+            "Boîtes arrondies": sv.RoundBoxAnnotator(color=green, thickness=4),
+            "Points": sv.DotAnnotator(color=green, radius=8, outline_thickness=2),
+        }
+        self.unknown_corner_annotator = sv.BoxCornerAnnotator(
+            color=green, thickness=4, corner_length=30
+        )
+        self.corner_annotators = {
+            direction: sv.BoxCornerAnnotator(
+                color=green if override else sv.Color.from_hex(COLORS[direction]),
+                thickness=4,
+                corner_length=30,
+            )
+            for direction in DIRECTIONS
+        }
+        self.triangle_annotator = sv.TriangleAnnotator(
+            color=green, base=22, height=22, outline_thickness=2
+        )
+        self.triangle_class_annotators = {
+            "person": sv.TriangleAnnotator(color=sv.Color.from_hex(colors["person"]), base=22, height=22, outline_thickness=2),
+            "motorcycle": sv.TriangleAnnotator(color=sv.Color.from_hex(colors["motorcycle"]), base=22, height=22, outline_thickness=2),
+            "vehicle": sv.TriangleAnnotator(color=sv.Color.from_hex(colors["car"]), base=22, height=22, outline_thickness=2),
+        }
+        self.label_annotators = {
+            name: sv.LabelAnnotator(
+                color=sv.Color.from_hex(color),
+                text_color=sv.Color.WHITE,
+                text_scale=0.68,
+                text_thickness=2,
+                text_padding=5,
+                text_position=sv.Position.CENTER,
+            )
+            for name, color in colors.items()
+        }
+        self.no_zone_label_annotator = sv.LabelAnnotator(
+            color=green,
+            text_color=sv.Color.WHITE,
+            text_scale=0.68,
+            text_thickness=2,
+            text_padding=5,
+            text_position=sv.Position.CENTER,
+        )
+        self.trace_annotator = sv.TraceAnnotator(
+            color=green,
+            position=sv.Position.CENTER,
+            trace_length=50,
+            thickness=3,
+            color_lookup=sv.ColorLookup.CLASS,
+        )
+        if hasattr(self, "annotation_color_button"):
+            self.annotation_color_button.configure(
+                fg_color=active_color,
+                hover_color="#c90000" if override else UI["green_hover"],
+                text_color="#ffffff" if override else "#06120a",
+            )
+
+    def detection_confidence(self) -> float:
+        """Tolère une saisie temporairement incomplète sans arrêter la vidéo."""
+        try:
+            value = float(self.confidence_var.get().replace(",", "."))
+            if not math.isfinite(value) or not 0.01 <= value <= 1.0:
+                raise ValueError("Seuil hors limites")
+            self._last_confidence = value
+        except (TypeError, ValueError):
+            pass
+        return getattr(self, "_last_confidence", 0.15)
 
     def tick(self):
+        self.tick_job = None
         if not self.running or self.cap is None: return
+        tick_started = time.perf_counter()
         ok, image = self.cap.read()
         if not ok:
             self.pause()
+            self.stop_recording()
             self.status.set("Fin de la vidéo.")
             return
         self.index += 1
         now = self.index/self.fps
+        stationary_now = time.monotonic() if self.is_live_source() else now
         try:
-            predictions = self.model(image, verbose=False, conf=0.35)[0]
+            model_suffix = Path(self.weights.get().strip()).suffix.lower()
+            inference_options = {
+                "verbose": False,
+                "conf": self.detection_confidence(),
+                "device": 0,
+            }
+            # TensorRT plans are static-shape by default. Let Ultralytics read the
+            # exported engine dimensions (e.g. traffic-P1.engine is 960x960) instead
+            # of forcing the 640x640 default used for PyTorch checkpoints.
+            if model_suffix != ".engine":
+                inference_options["imgsz"] = 640
+            if model_suffix == ".pt":
+                inference_options["half"] = True
+            predictions = self.model(image, **inference_options)[0]
             detected = sv.Detections.from_ultralytics(predictions)
             if detected.class_id is not None:
-                mask = np.array([str(predictions.names[int(c)]).lower() in VEHICLES for c in detected.class_id], bool)
+                selected_classes = {name for name, variable in self.class_selection.items() if variable.get()}
+                mask = np.array([str(predictions.names[int(c)]).lower() in selected_classes for c in detected.class_id], bool)
                 detected = detected[mask]
+            if self.tracker is None:
+                self.tracker = sv.ByteTrack(track_activation_threshold=0.1)
             tracked = self.tracker.update_with_detections(detected)
-            self.present = {d: 0 for d in DIRECTIONS}
+            self.tracked_for_click = tracked
+            should_render = self.writer is not None or self.index % self.display_every == 0
+            for metrics in self.zone_metrics.values():
+                metrics.vehicle_count = 0
+            for metrics in self.custom_zone_metrics.values():
+                metrics.vehicle_count = 0
             waits = {d: [] for d in DIRECTIONS}
+            custom_waits = {name: [] for name in self.custom_zones}
+            previous_stationary_ids = set(self.stationary_alerts)
+            self.stationary_alerts = {}
             annotation_indices = {d: [] for d in DIRECTIONS}
             unknown_indices = []
+            empty_zone_mask = np.zeros(len(tracked), dtype=bool)
+            zone_masks = {
+                direction: {
+                    role: (
+                        self.zone_detectors[direction][role].trigger(tracked)
+                        if self.zone_detectors[direction][role] is not None
+                        else empty_zone_mask
+                    )
+                    for role in ("in", "out")
+                }
+                for direction in DIRECTIONS
+            }
+            custom_masks = {
+                name: detector.trigger(tracked)
+                for name, detector in self.custom_zone_detectors.items()
+            }
+            self.zone_occupancy = {}
+            for name, detector in self.custom_zone_detectors.items():
+                allowed = self.custom_zone_class_filters.get(name, set(VEHICLES) | {"person"})
+                class_ids = {
+                    class_id for class_id, class_name in predictions.names.items()
+                    if str(class_name).lower() in allowed
+                }
+                zone_detections = tracked[custom_masks[name]]
+                if zone_detections.class_id is not None:
+                    zone_detections = zone_detections[np.isin(zone_detections.class_id, list(class_ids))]
+                ratio = occupancy_ratio(detector.mask, zone_detections)
+                self.zone_occupancy[name] = ratio
+                history = self.zone_occupancy_history.setdefault(name, deque(maxlen=1800))
+                history.append((now, self.custom_zone_metrics[name].vehicle_count, ratio))
+            for name, counter in self.line_counters.items():
+                counter.trigger(tracked)
             if tracked.tracker_id is not None:
                 for i, identifier in enumerate(tracked.tracker_id):
                     tid = int(identifier)
                     if tid < 0: continue
                     x1,y1,x2,y2 = tracked.xyxy[i]
                     center = ((float(x1)+float(x2))/2,(float(y1)+float(y2))/2)
-                    state = self.tracks.setdefault(tid, {"origin":None,"center":None,"last":None,"still":0.0,"wait":0.0,"outs":set()})
-                    here_in = [d for d in DIRECTIONS if in_polygon(self.zones[d]["in"], center)]
-                    here_out = [d for d in DIRECTIONS if in_polygon(self.zones[d]["out"], center)]
-                    if state["origin"] is None and here_in: state["origin"] = here_in[0]
+                    state = self.tracks.setdefault(tid, {"origin":None,"center":None,"last":None,"still":0.0,"wait":0.0,"outs":set(),"entry_time":None,"counted_crossing":False,"custom_entries":{},"custom_stationary":{}})
+                    here_in = [d for d in DIRECTIONS if zone_masks[d]["in"][i]]
+                    here_out = [d for d in DIRECTIONS if zone_masks[d]["out"][i]]
+                    if state["origin"] is None and here_in:
+                        state["origin"] = here_in[0]
+                        state["entry_time"] = now
                     if state["origin"]:
                         for dest in here_out:
                             if dest not in state["outs"]:
                                 self.routes[(state["origin"],dest)].add(tid)
                                 state["outs"].add(dest)
+                                if not state["counted_crossing"] and state["entry_time"] is not None:
+                                    traversal = max(0.0, now - state["entry_time"])
+                                    self.traversal_history.append(traversal)
+                                    self.total_crossed_vehicles += 1
+                                    state["counted_crossing"] = True
                     if state["last"] is not None and state["center"] is not None:
                         delta = now-state["last"]
                         if 0 < delta <= 2 and math.dist(center,state["center"])/delta < 14 and here_in:
@@ -258,48 +1960,483 @@ class Demo(ctk.CTk):
                             state["still"] = 0.0
                     state["center"], state["last"] = center, now
                     for d in here_in:
-                        self.present[d] += 1
+                        self.zone_metrics[d].vehicle_count += 1
                         waits[d].append(state["wait"])
+                    raw_class = str(predictions.names[int(tracked.class_id[i])]).lower() if tracked.class_id is not None else ""
+                    custom_candidates = []
+                    for name, mask in custom_masks.items():
+                        allowed = self.custom_zone_class_filters.get(name, set(VEHICLES) | {"person"})
+                        if mask[i] and raw_class in allowed:
+                            custom_candidates.append(name)
+                            state["custom_entries"].setdefault(name, now)
+                            dwell = max(0.0, now - state["custom_entries"][name])
+                            self.custom_zone_metrics[name].vehicle_count += 1
+                            custom_waits[name].append(state["wait"])
+                            self.custom_zone_metrics[name].max_dwell_seconds = max(self.custom_zone_metrics[name].max_dwell_seconds, dwell)
+                        elif not mask[i]:
+                            state["custom_entries"].pop(name, None)
+
+                    # Une zone nommée est prioritaire. À défaut, les quatre zones
+                    # directionnelles d'entrée servent aussi à détecter un arrêt.
+                    stop_zone = custom_candidates[0] if custom_candidates else None
+                    if stop_zone is None and raw_class in VEHICLES:
+                        stop_zone = next((f"Voie {d}" for d in DIRECTIONS if zone_masks[d]["in"][i]), None)
+                    active_stop_zones = [stop_zone] if stop_zone else []
+                    for name in list(state["custom_stationary"]):
+                        if name not in active_stop_zones:
+                            state["custom_stationary"].pop(name, None)
+                    if stop_zone:
+                        stationary = state["custom_stationary"].get(stop_zone)
+                        if stationary is None:
+                            stationary = {"started": stationary_now, "anchor": center, "last": stationary_now, "elapsed": 0.0}
+                            state["custom_stationary"][stop_zone] = stationary
+                        else:
+                            delta = stationary_now - stationary["last"]
+                            box = tracked.xyxy[i]
+                            box_diagonal = math.hypot(float(box[2] - box[0]), float(box[3] - box[1]))
+                            # Une ancre stable évite que la vibration du détecteur
+                            # réinitialise le délai d'un véhicule réellement arrêté.
+                            movement_tolerance = max(18.0, box_diagonal * 0.20)
+                            moved = math.dist(center, stationary["anchor"]) > movement_tolerance
+                            if 0 < delta <= 2 and not moved:
+                                stationary["elapsed"] += delta
+                            elif moved or delta > 2 or delta <= 0:
+                                stationary["started"] = stationary_now
+                                stationary["anchor"] = center
+                                stationary["elapsed"] = 0.0
+                            stationary["last"] = stationary_now
+                        if stationary["elapsed"] >= self.stationary_threshold(stop_zone):
+                            if tid not in previous_stationary_ids:
+                                LOGGER.info(
+                                    "Arrêt confirmé : classe=%s, zone=%s, durée=%.1f s",
+                                    raw_class, stop_zone, float(stationary["elapsed"]),
+                                )
+                            self.stationary_alerts[tid] = {
+                                "track_id": tid,
+                                "class": raw_class,
+                                "seconds": stationary["elapsed"],
+                                "box": tracked.xyxy[i].tolist(),
+                                "zone": stop_zone,
+                            }
+                            self.selected_track_id = tid
                     if state["origin"] in DIRECTIONS:
                         annotation_indices[state["origin"]].append(i)
                     else:
                         unknown_indices.append(i)
-                    color = BGR.get(state["origin"], (200, 200, 200))
-                    cv2.putText(image, f"#{tid} {state['origin'] or '?'}", (int(x1), max(14, int(y1)-7)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 2)
-            # Supervision BoxCornerAnnotator : couleur selon la zone d'entrée.
-            for direction in DIRECTIONS:
-                indices = annotation_indices[direction]
-                if indices:
-                    image = self.corner_annotators[direction].annotate(
-                        scene=image, detections=tracked[np.asarray(indices, dtype=int)]
+            if not self.stationary_alerts:
+                self.last_stop_source_frame = None
+                self.last_stop_annotated_frame = None
+                self.last_stop_alerts = {}
+            manual_capture_due = (
+                bool(self.stationary_alerts)
+                and time.monotonic() - self.last_stop_capture_monotonic >= 1.0
+            )
+            telegram_due = self.due_telegram_alerts()
+            telegram_source_frame = image.copy() if (telegram_due or manual_capture_due) else None
+            if telegram_due or manual_capture_due:
+                # Garde une capture fraîche pour l'envoi automatique ou manuel.
+                should_render = True
+            # Les annotations sont dessinées uniquement sur les images affichées
+            # ou enregistrées ; le suivi et les métriques restent calculés à chaque image.
+            if should_render:
+                annotation_mode = self.annotation_style.get()
+                if tracked.tracker_id is not None and self.show_traces.get():
+                    image = self.trace_annotator.annotate(scene=image, detections=tracked)
+                if annotation_mode == "Triangles":
+                    if not self.zones_enabled:
+                        image = self.triangle_annotator.annotate(scene=image, detections=tracked)
+                    else:
+                        # En mode zoné, les triangles gardent leur couleur par classe.
+                        class_names = tracked.data.get("class_name")
+                        groups = {"person": [], "motorcycle": [], "vehicle": []}
+                        for idx in range(len(tracked)):
+                            if class_names is not None:
+                                raw_name = str(class_names[idx])
+                            elif tracked.class_id is not None:
+                                raw_name = str(predictions.names[int(tracked.class_id[idx])])
+                            else:
+                                raw_name = ""
+                            normalized = raw_name.lower().strip()
+                            if normalized == "person":
+                                groups["person"].append(idx)
+                            elif normalized in {"motorcycle", "motorbike", "bike"}:
+                                groups["motorcycle"].append(idx)
+                            else:
+                                groups["vehicle"].append(idx)
+                        for group, indices in groups.items():
+                            if indices:
+                                image = self.triangle_class_annotators[group].annotate(
+                                    scene=image,
+                                    detections=tracked[np.asarray(indices, dtype=int)],
+                                )
+                elif annotation_mode in self.box_annotators:
+                    if not self.zones_enabled:
+                        image = self.no_zone_box_annotators[annotation_mode].annotate(
+                            scene=image, detections=tracked
+                        )
+                    else:
+                        class_names = tracked.data.get("class_name")
+                        if class_names is None and tracked.class_id is not None:
+                            class_names = [predictions.names[int(class_id)] for class_id in tracked.class_id]
+                        class_names = list(class_names) if class_names is not None else []
+                        for name, annotator in self.box_annotators[annotation_mode].items():
+                            indices = [
+                                idx for idx, class_name in enumerate(class_names)
+                                if str(class_name).lower().strip() == name
+                            ]
+                            if indices:
+                                image = annotator.annotate(
+                                    scene=image,
+                                    detections=tracked[np.asarray(indices, dtype=int)],
+                                )
+                elif annotation_mode == "Carte de chaleur":
+                    image = self.heat_map_annotator.annotate(scene=image, detections=tracked)
+                else:
+                    if not self.zones_enabled:
+                        image = self.unknown_corner_annotator.annotate(
+                            scene=image, detections=tracked
+                        )
+                    else:
+                        for direction in DIRECTIONS:
+                            indices = annotation_indices[direction]
+                            if indices:
+                                image = self.corner_annotators[direction].annotate(
+                                    scene=image, detections=tracked[np.asarray(indices, dtype=int)]
+                                )
+                        if unknown_indices:
+                            image = self.unknown_corner_annotator.annotate(
+                                scene=image, detections=tracked[np.asarray(unknown_indices, dtype=int)]
+                            )
+                for name, counter in self.line_counters.items():
+                    image = self.line_annotator.annotate(frame=image, line_counter=counter)
+                # Étiquette centrée dans chaque détection, avec sa classe et son score.
+                class_names = tracked.data.get("class_name")
+                if class_names is None and tracked.class_id is not None:
+                    class_names = [predictions.names[int(class_id)] for class_id in tracked.class_id]
+                class_names = list(class_names) if class_names is not None else []
+                detection_labels = []
+                for detection_index, box in enumerate(tracked.xyxy):
+                    if class_names is not None:
+                        class_name = str(class_names[detection_index])
+                    elif tracked.class_id is not None:
+                        class_name = str(predictions.names[int(tracked.class_id[detection_index])])
+                    else:
+                        class_name = ""
+                    class_name = class_name.lower().strip()
+                    if class_name not in DETECTABLE_CLASSES:
+                        detection_labels.append("")
+                        continue
+                    display_name = {
+                        "person": "men",
+                        "truck": "camion",
+                        "motorcycle": "moto",
+                        "motorbike": "moto",
+                        "bike": "moto",
+                    }.get(class_name, class_name)
+                    detection_labels.append(display_name)
+
+                if not self.zones_enabled:
+                    indices = [index for index, label in enumerate(detection_labels) if label]
+                    if indices:
+                        image = self.no_zone_label_annotator.annotate(
+                            scene=image,
+                            detections=tracked[np.asarray(indices, dtype=int)],
+                            labels=[detection_labels[index] for index in indices],
+                        )
+                else:
+                    for class_name, annotator in self.label_annotators.items():
+                        indices = [
+                            index for index, raw_name in enumerate(class_names)
+                            if str(raw_name).lower().strip() == class_name
+                        ]
+                        if indices:
+                            image = annotator.annotate(
+                                scene=image,
+                                detections=tracked[np.asarray(indices, dtype=int)],
+                                labels=[detection_labels[index] for index in indices],
+                            )
+
+                # Un arrêt confirmé dans une zone reçoit un cadre rouge et une
+                # étiquette dédiée, distincte du crop de surveillance existant.
+                red = (30, 30, 245)
+                red_thickness = max(3, round(image.shape[1] / 500))
+                for alert in self.stationary_alerts.values():
+                    x1, y1, x2, y2 = map(int, alert["box"])
+                    cv2.rectangle(image, (x1, y1), (x2, y2), red, red_thickness, cv2.LINE_AA)
+                    message = f"STOP {alert['seconds']:.1f} s"
+                    font_scale = max(0.58, min(0.95, image.shape[1] / 1900.0))
+                    text_size, baseline = cv2.getTextSize(
+                        message, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 2
                     )
-            if unknown_indices:
-                image = self.unknown_corner_annotator.annotate(
-                    scene=image, detections=tracked[np.asarray(unknown_indices, dtype=int)]
-                )
-            self.wait = {d:sum(waits[d])/len(waits[d]) if waits[d] else 0.0 for d in DIRECTIONS}
-            self.frame = image
-            self.dashboard()
-            self.draw()
-            self.status.set(f"{Path(self.source).name} | {now:.1f} s | {len(tracked)} véhicules")
+                    center_x, center_y = (x1 + x2) // 2, (y1 + y2) // 2
+                    label_left = max(
+                        0,
+                        min(image.shape[1] - text_size[0] - 12, center_x - (text_size[0] + 12) // 2),
+                    )
+                    label_top = max(
+                        0,
+                        min(image.shape[0] - text_size[1] - baseline - 8, center_y - (text_size[1] + baseline + 8) // 2),
+                    )
+                    label_right = min(image.shape[1] - 1, label_left + text_size[0] + 12)
+                    label_bottom = min(image.shape[0] - 1, label_top + text_size[1] + baseline + 8)
+                    cv2.rectangle(image, (label_left, label_top), (label_right, label_bottom), red, -1)
+                    cv2.putText(
+                        image,
+                        message,
+                        (label_left + 6, label_bottom - baseline - 4),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        font_scale,
+                        (255, 255, 255),
+                        2,
+                        cv2.LINE_AA,
+                    )
+                if self.stationary_alerts and telegram_source_frame is not None:
+                    self.last_stop_source_frame = telegram_source_frame
+                    self.last_stop_annotated_frame = image.copy()
+                    self.last_stop_alerts = {
+                        track_id: dict(alert) for track_id, alert in self.stationary_alerts.items()
+                    }
+                    self.last_stop_capture_monotonic = time.monotonic()
+                if telegram_due and telegram_source_frame is not None:
+                    self.enqueue_telegram_alerts(image, telegram_source_frame, telegram_due)
+                image = self.add_selected_crop(image, tracked)
+                image = self.add_stationary_alert_crop(image)
+            for direction in DIRECTIONS:
+                values = waits[direction]
+                self.zone_metrics[direction].average_wait_seconds = sum(values) / len(values) if values else 0.0
+            for name, values in custom_waits.items():
+                self.custom_zone_metrics[name].average_wait_seconds = sum(values) / len(values) if values else 0.0
+            if should_render:
+                self.frame = image
+            if self.writer is not None:
+                self.writer.write(self.render_zones(image.copy()))
+            elapsed = max(time.perf_counter() - tick_started, 1e-6)
+            self.processing_fps = 1.0 / elapsed
+            self.perf_history.append(self.processing_fps)
+            if self.index % 12 == 0:
+                try:
+                    self.gpu_util = int(torch.cuda.utilization())
+                except Exception:
+                    self.gpu_util = 0
+            if should_render:
+                average_fps = sum(self.perf_history) / len(self.perf_history)
+                self.performance_status.set(f"{average_fps:.1f} FPS")
+                self.gpu_status.set(f"GPU · {self.gpu_util}%")
+                self.dashboard()
+                self.draw()
+                self.status.set(f"{Path(self.source).name} | {now:.1f} s | {len(tracked)} véhicules")
         except Exception as exc:
             self.pause()
-            messagebox.showerror("Traitement",str(exc))
+            self.report_error("Traitement", exc)
             return
-        self.after(1,self.tick)
+        self.tick_job = self.after(1,self.tick)
 
     def dashboard(self):
+        self.update_line_dashboard()
+        config = self.safe_control_values()
+        if not self.zones_enabled:
+            for d in DIRECTIONS:
+                self.cards[d].configure(text="Zones désactivées · aucune métrique", text_color="#94a3b8")
+            for chart in (self.activity_chart, self.wait_chart, self.traversal_chart):
+                chart.delete("all")
+                chart.create_text(162, 55, text="Sans zones", fill="#64748b", font=("Segoe UI", 11, "bold"))
+            self.crossed_label.configure(text="Véhicules ayant traversé : désactivé")
+            self.traversal_label.configure(text="Temps moyen de traversée : désactivé")
+            self.congestion_status.set("Zones désactivées : traitement vidéo uniquement")
+            self.congestion_label.configure(text_color="#94a3b8")
+            for entry in self.config_entries:
+                entry.configure(state="disabled")
+            return
+        for entry in self.config_entries:
+            entry.configure(state="normal")
+        alerts = []
+        self.average_traversal_seconds = (
+            sum(self.traversal_history) / len(self.traversal_history)
+            if self.traversal_history else 0.0
+        )
+        if self.custom_zone_metrics:
+            for card_key, (name, metrics) in zip(DIRECTIONS, self.custom_zone_metrics.items()):
+                self.card_titles[card_key].configure(text=name)
+                load = max(metrics.vehicle_count / max(1, config.max_vehicles), metrics.max_dwell_seconds / max(1.0, config.max_wait))
+                classes = ", ".join(sorted(self.custom_zone_class_filters.get(name, set()))) or "toutes"
+                self.cards[card_key].configure(
+                    text=f"Présents : {metrics.vehicle_count}\nTemps maximal : {metrics.max_dwell_seconds:.1f} s\nClasses : {classes}",
+                    text_color="#fca5a5" if load >= 1 else "#d1fae5",
+                )
+            for card_key in list(DIRECTIONS)[len(self.custom_zone_metrics):]:
+                self.card_titles[card_key].configure(text="Zone libre")
+                self.cards[card_key].configure(text="—", text_color="#64748b")
+            alerts = [name for name, metrics in self.custom_zone_metrics.items() if metrics.vehicle_count >= config.max_vehicles or metrics.max_dwell_seconds >= config.max_wait]
         for d in DIRECTIONS:
+            if self.custom_zone_metrics:
+                continue
+            self.card_titles[d].configure(text=f"Voie {d}")
+            metrics = self.zone_metrics[d]
             unique = set().union(*(self.routes[(d,other)] for other in DIRECTIONS))
-            self.cards[d].configure(text=f"Présents {self.present[d]}   |   Attente {self.wait[d]:.1f} s   |   Sortis {len(unique)}")
+            metrics.exited_vehicles = len(unique)
+            self.cards[d].configure(
+                text=f"Présents : {metrics.vehicle_count}\nAttente moyenne : {metrics.average_wait_seconds:.1f} s\nSortis : {metrics.exited_vehicles}"
+            )
+            load = max(metrics.vehicle_count / max(1, config.max_vehicles), metrics.average_wait_seconds / max(1.0, config.max_wait))
+            self.cards[d].configure(text_color="#fca5a5" if load >= 1 else "#fcd34d" if load >= 0.8 else "#d1fae5")
             for dest in DIRECTIONS: self.cells[(d,dest)].configure(text=str(len(self.routes[(d,dest)])))
+            if metrics.vehicle_count >= config.max_vehicles or metrics.average_wait_seconds >= config.max_wait:
+                alerts.append(d)
+        if alerts:
+            self.congestion_status.set("Seuil dépassé : " + ", ".join(alerts))
+            self.congestion_label.configure(text_color="#f87171")
+        else:
+            self.congestion_status.set("État des zones : normal")
+            self.congestion_label.configure(text_color="#86efac")
+        self.draw_activity_chart()
+        self.draw_wait_chart()
+        self.crossed_label.configure(text=f"Véhicules ayant traversé le carrefour : {self.total_crossed_vehicles}")
+
+    def update_line_dashboard(self):
+        for name, counter in self.line_counters.items():
+            metrics = LineMetrics(
+                name=name,
+                incoming=self.class_counts(counter.in_count_per_class),
+                outgoing=self.class_counts(counter.out_count_per_class),
+            )
+            card = self.line_cards.get(name)
+            if card is None:
+                card = ctk.CTkFrame(self.line_dashboard, fg_color=UI["surface"], corner_radius=8)
+                card.pack(fill="x", padx=8, pady=3)
+                title = ctk.CTkLabel(card, text=metrics.name, font=("Segoe UI", 12, "bold"), anchor="w")
+                title.pack(fill="x", padx=9, pady=(6, 0))
+                values = ctk.CTkLabel(card, text="", font=("Segoe UI", 11), justify="left", anchor="w")
+                values.pack(fill="x", padx=9, pady=(0, 6))
+                self.line_cards[name] = (card, values)
+            _, values = self.line_cards[name]
+            incoming = " · ".join(f"{key} {value}" for key, value in metrics.incoming.items()) or "aucun"
+            outgoing = " · ".join(f"{key} {value}" for key, value in metrics.outgoing.items()) or "aucun"
+            values.configure(text=f"Entrants : {incoming}\nSortants : {outgoing}")
+
+    def class_counts(self, counts):
+        names = getattr(self.model, "names", {}) if self.model is not None else {}
+        output = {}
+        for class_id, count in counts.items():
+            class_name = names.get(class_id, str(class_id))
+            aliases = {"motorbike": "motorcycle", "bike": "motorcycle", "men": "person"}
+            class_name = aliases.get(str(class_name).lower(), str(class_name).lower())
+            if count:
+                output[class_name] = int(count)
+        return output
+        self.traversal_label.configure(text=f"Temps moyen de traversée : {self.average_traversal_seconds:.1f} s")
+        self.draw_traversal_chart()
+        self.draw_performance_chart()
+
+    def draw_traversal_chart(self):
+        chart = self.traversal_chart
+        chart.delete("all")
+        values = list(self.traversal_history)
+        chart.create_text(8, 10, anchor="w", text=f"Dernières traversées · moyenne {self.average_traversal_seconds:.1f}s", fill="#bbf7d0", font=("Segoe UI", 9, "bold"))
+        if not values:
+            chart.create_text(162, 60, text="Aucune traversée enregistrée", fill="#64748b", font=("Segoe UI", 9))
+            return
+        maximum = max(1.0, max(values))
+        points = []
+        for index, value in enumerate(values):
+            x = 8 + index * (309 / max(1, len(values) - 1))
+            y = 88 - (value / maximum) * 65
+            points.extend((x, y))
+        if len(points) >= 4:
+            chart.create_line(*points, fill=UI["green_light"], width=2, smooth=True)
+        chart.create_text(313, 96, anchor="e", text=f"max {maximum:.1f}s", fill="#94a3b8", font=("Segoe UI", 8))
+
+    def draw_activity_chart(self):
+        chart = self.activity_chart
+        chart.delete("all")
+        width, height = 325, 110
+        config = self.safe_control_values()
+        threshold = config.max_vehicles
+        items = list(self.custom_zone_metrics.items()) if self.custom_zone_metrics else [(d, self.zone_metrics[d]) for d in DIRECTIONS]
+        maximum = max(1, threshold, *(m.vehicle_count for _, m in items))
+        threshold_y = 86 - int(70 * threshold / maximum)
+        chart.create_line(8, threshold_y, 317, threshold_y, fill="#ef4444", dash=(4, 3))
+        chart.create_text(313, max(7, threshold_y - 6), anchor="e", text=f"max {threshold}", fill="#fca5a5", font=("Segoe UI", 8))
+        bar_width = 48
+        for index, (name, metrics) in enumerate(items[:4]):
+            x1 = 20 + index * 76
+            bar_height = int(70 * metrics.vehicle_count / maximum)
+            load = max(metrics.vehicle_count / max(1, threshold), metrics.average_wait_seconds / max(1.0, config.max_wait))
+            color = "#ef4444" if load >= 1 else "#f59e0b" if load >= 0.8 else UI["green"]
+            chart.create_rectangle(x1, 86 - bar_height, x1 + bar_width, 86, fill=color, outline="")
+            chart.create_text(x1 + bar_width / 2, 96, text=name[:9], fill=UI["green_light"], font=("Segoe UI", 8, "bold"))
+            chart.create_text(x1 + bar_width / 2, max(10, 80 - bar_height), text=str(metrics.vehicle_count), fill="#f8fafc", font=("Segoe UI", 10, "bold"))
+
+    def draw_performance_chart(self):
+        chart = self.performance_chart
+        chart.delete("all")
+        values = list(self.perf_history)
+        chart.create_text(8, 10, anchor="w", text=f"FPS {self.processing_fps:.1f}    GPU {self.gpu_util}%", fill="#bbf7d0", font=("Segoe UI", 10, "bold"))
+        if len(values) < 2:
+            return
+        maximum = max(1.0, max(values))
+        points = []
+        for index, value in enumerate(values):
+            x = 8 + index * (309 / max(1, len(values) - 1))
+            y = 76 - (value / maximum) * 48
+            points.extend((x, y))
+        chart.create_line(*points, fill=UI["green_light"], width=2, smooth=True)
+
+    def draw_wait_chart(self):
+        chart = self.wait_chart
+        chart.delete("all")
+        config = self.safe_control_values()
+        threshold = config.max_wait
+        items = list(self.custom_zone_metrics.items()) if self.custom_zone_metrics else [(d, self.zone_metrics[d]) for d in DIRECTIONS]
+        maximum = max(1.0, threshold, *((m.max_dwell_seconds if self.custom_zone_metrics else m.average_wait_seconds) for _, m in items))
+        threshold_y = 86 - int(70 * threshold / maximum)
+        chart.create_line(8, threshold_y, 317, threshold_y, fill="#ef4444", dash=(4, 3))
+        chart.create_text(313, max(7, threshold_y - 6), anchor="e", text=f"max {threshold:g}s", fill="#fca5a5", font=("Segoe UI", 8))
+        bar_width = 48
+        for index, (name, metrics) in enumerate(items[:4]):
+            x1 = 20 + index * 76
+            value = metrics.max_dwell_seconds if self.custom_zone_metrics else metrics.average_wait_seconds
+            bar_height = int(70 * value / maximum)
+            load = max(value / max(1.0, threshold), metrics.vehicle_count / max(1, config.max_vehicles))
+            color = "#ef4444" if load >= 1 else "#f59e0b" if load >= 0.8 else UI["green"]
+            chart.create_rectangle(x1, 86 - bar_height, x1 + bar_width, 86, fill=color, outline="")
+            chart.create_text(x1 + bar_width / 2, 96, text=name[:9], fill=UI["green_light"], font=("Segoe UI", 8, "bold"))
+            label_y = max(10, 80 - bar_height)
+            chart.create_text(x1 + bar_width / 2, label_y, text=f"{value:.1f}s", fill="#f8fafc", font=("Segoe UI", 9, "bold"))
+            if metrics.vehicle_count == 0:
+                chart.create_text(x1 + bar_width / 2, 52, text="aucun", fill="#64748b", font=("Segoe UI", 8))
 
     def draw(self):
         self.canvas.delete("all")
         if self.frame is None:
             self.canvas.create_text(200,150,text="Ouvrir une vidéo pour commencer",fill="white")
             return
-        image = self.frame.copy()
+        image = self.render_zones(self.frame.copy())
+
+        scale,ox,oy = self.transform()
+        h,w = image.shape[:2]
+        pil = Image.fromarray(cv2.cvtColor(image,cv2.COLOR_BGR2RGB)).resize((max(1,int(w*scale)),max(1,int(h*scale))),Image.Resampling.BILINEAR)
+        self.photo = ImageTk.PhotoImage(pil)
+        self.canvas.create_image(ox,oy,anchor="nw",image=self.photo)
+        if self.draft:
+            pixels = [(x*scale+ox,y*scale+oy) for x,y in self.draft]
+            for x,y in pixels: self.canvas.create_oval(x-4,y-4,x+4,y+4,fill=COLORS[self.direction.get()],outline="white")
+            if len(pixels) > 1: self.canvas.create_line(*[v for point in pixels for v in point],fill=COLORS[self.direction.get()],width=3)
+
+    def render_zones(self, image):
+        for name, points in self.custom_zones.items():
+            if len(points) < 3:
+                continue
+            shape = np.asarray(points, np.int32)
+            cv2.polylines(image, [shape], True, (80, 230, 80), 3)
+            x, y = map(int, np.mean(shape, axis=0))
+            cv2.putText(image, name, (max(5, x - 30), max(22, y)), cv2.FONT_HERSHEY_SIMPLEX, 0.68, (80, 230, 80), 2, cv2.LINE_AA)
+        for name, points in self.count_lines.items():
+            start, end = np.asarray(points, dtype=int)
+            cv2.line(image, tuple(start), tuple(end), (255, 255, 255), 3, cv2.LINE_AA)
+            counter = self.line_counters.get(name)
+            if counter:
+                cv2.putText(image, f"{name} · entrants {counter.in_count} · sortants {counter.out_count}",
+                            tuple(start), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2, cv2.LINE_AA)
         for d in DIRECTIONS:
             for role in ("in","out"):
                 points = self.zones[d][role]
@@ -311,24 +2448,12 @@ class Demo(ctk.CTk):
                 cv2.polylines(image,[shape],True,BGR[d],3)
                 xy = np.mean(shape,axis=0).astype(int)
                 cv2.putText(image,f"{d} {role.upper()}",(xy[0]-30,xy[1]),cv2.FONT_HERSHEY_SIMPLEX,0.7,BGR[d],2)
-                if role=="in":
-                    cv2.putText(image,f"{self.present[d]} / {self.wait[d]:.1f}s",(xy[0]-30,xy[1]+24),cv2.FONT_HERSHEY_SIMPLEX,0.55,(255,255,255),2)
-                else:
-                    for j,origin in enumerate(DIRECTIONS):
-                        n = len(self.routes[(origin,d)])
-                        if n: cv2.putText(image,f"{origin}>{d}: {n}",(xy[0]-30,xy[1]+22+j*20),cv2.FONT_HERSHEY_SIMPLEX,0.52,BGR[origin],2)
-        scale,ox,oy = self.transform()
-        h,w = image.shape[:2]
-        pil = Image.fromarray(cv2.cvtColor(image,cv2.COLOR_BGR2RGB)).resize((max(1,int(w*scale)),max(1,int(h*scale))),Image.Resampling.BILINEAR)
-        self.photo = ImageTk.PhotoImage(pil)
-        self.canvas.create_image(ox,oy,anchor="nw",image=self.photo)
-        if self.draft:
-            pixels = [(x*scale+ox,y*scale+oy) for x,y in self.draft]
-            for x,y in pixels: self.canvas.create_oval(x-4,y-4,x+4,y+4,fill=COLORS[self.direction.get()],outline="white")
-            if len(pixels) > 1: self.canvas.create_line(*[v for point in pixels for v in point],fill=COLORS[self.direction.get()],width=3)
+        return image
 
     def close(self):
         self.pause()
+        self.telegram_worker_stop.set()
+        self.stop_recording()
         if self.cap: self.cap.release()
         self.destroy()
 
@@ -336,3 +2461,5 @@ class Demo(ctk.CTk):
 if __name__ == "__main__":
     ctk.set_appearance_mode("dark")
     Demo().mainloop()
+
+
