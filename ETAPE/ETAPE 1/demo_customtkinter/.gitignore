@@ -1,0 +1,21 @@
+# Local Python and Docker build artifacts
+__pycache__/
+*.py[cod]
+.docker-build-config/
+vcxsrv*.log*
+Xauthority
+
+# Private configuration and generated output
+.env
+.env.*
+!.env.example
+*.engine
+*.onnx
+*.pt
+*.mp4
+*.mov
+*.avi
+*.mkv
+exports/
+runs/
+
