@@ -1,0 +1,12 @@
+.brand > img {
+  width: 36px;
+  height: 62px;
+  object-fit: contain;
+  filter: none;
+}
+
+.footer-brand img {
+  width: 45px;
+  height: 72px;
+  object-fit: contain;
+}

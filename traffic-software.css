@@ -1,0 +1,32 @@
+.traffic-software{background:#050505;border-block:1px solid rgba(var(--accent-rgb),.24)}
+.software-intro,.software-stop-story,.software-zone-story{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,.9fr);gap:34px;align-items:center;margin-top:28px}
+.software-copy,.software-stop-copy,.zone-story-copy{min-width:0}
+.software-copy h3,.software-stop-copy h3,.zone-story-copy h3{margin:0 0 12px;font-size:clamp(22px,2.2vw,31px);line-height:1.2;letter-spacing:-.025em}
+.software-copy>p,.software-stop-copy>p,.zone-story-copy>p{color:#d5d5d5;font-size:14px;line-height:1.75;margin:0 0 14px}
+.software-capabilities{display:grid;gap:8px;margin-top:20px}
+.software-capabilities article{display:grid;grid-template-columns:36px 1fr;gap:10px;align-items:start;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.025)}
+.software-capabilities article>span{color:var(--accent);font-size:11px;font-weight:850}
+.software-capabilities b,.software-capabilities small{display:block}.software-capabilities b{font-size:12px}.software-capabilities small{color:#b9b9b9;font-size:11px;line-height:1.5;margin-top:2px}
+.software-screen,.telegram-evidence,.software-proof-strip figure{margin:0;padding:10px;border:1px solid var(--line);border-radius:14px;background:#090909}
+.software-screen img{width:100%;aspect-ratio:16/9;object-fit:contain;background:#101010;border-radius:8px}
+.software-screen figcaption,.telegram-evidence figcaption,.software-proof-strip figcaption{color:#aaa;font-size:10px;line-height:1.5;padding:9px 3px 1px}
+.software-stop-story,.software-zone-story{grid-template-columns:minmax(0,1fr) minmax(270px,.52fr);padding-top:30px;margin-top:30px;border-top:1px solid rgba(255,255,255,.12)}
+.software-stop-copy .small-pill,.zone-story-copy .small-pill{display:inline-flex;margin:0 0 12px;color:#fff;border-color:rgba(var(--accent-rgb),.46)}
+.software-caveat{border-left:2px solid var(--accent);padding-left:12px;color:#aaa!important;font-size:11px!important}
+.telegram-evidence img{width:100%;max-height:490px;object-fit:contain;background:#111;border-radius:8px}
+.software-proof-strip{display:grid;grid-template-columns:minmax(280px,.82fr) minmax(0,1fr);gap:24px;align-items:center;margin-top:30px;padding:18px;border:1px solid var(--line);border-radius:14px;background:rgba(var(--accent-rgb),.035)}
+.software-proof-strip img{width:100%;aspect-ratio:16/9;object-fit:contain;background:#111;border-radius:8px}
+.software-proof-strip>p{margin:0;color:#ddd;font-size:13px;line-height:1.7}.software-proof-strip strong{color:#fff;font-size:16px}
+.software-analysis{margin-top:30px;padding:24px;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.018)}
+.software-analysis-copy{max-width:900px}
+.software-analysis-copy h3{margin:0 0 12px;font-size:clamp(22px,2.2vw,31px);line-height:1.2;letter-spacing:-.025em}
+.software-analysis-copy>p{color:#d5d5d5;font-size:13px;line-height:1.75;margin:0 0 12px}
+.software-analysis-copy .small-pill{display:inline-flex;margin:0 0 12px;color:#fff;border-color:rgba(var(--accent-rgb),.46)}
+.software-analysis-gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:20px}
+.software-analysis-gallery figure{min-width:0;margin:0;padding:8px;border:1px solid var(--line);border-radius:11px;background:#090909}
+.software-analysis-gallery img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#111;border-radius:7px}
+.software-analysis-gallery figcaption{padding:8px 3px 1px;color:#aaa;font-size:10px;line-height:1.5}
+.software-precision-note{margin:16px 0 0;padding:13px 15px;border-left:2px solid var(--accent);background:rgba(var(--accent-rgb),.05);color:#c9c9c9;font-size:11px;line-height:1.65}
+.software-precision-note strong{color:#fff}
+@media(max-width:830px){.software-intro,.software-stop-story,.software-zone-story,.software-proof-strip{grid-template-columns:1fr}.software-screen{order:-1}.telegram-evidence{max-width:470px}.software-stop-story,.software-zone-story{gap:20px}}
+@media(max-width:560px){.software-analysis{padding:15px}.software-analysis-gallery{grid-template-columns:1fr}.software-analysis-gallery img{aspect-ratio:4/3}}

@@ -1,0 +1,43 @@
+/* La séquence suit l'ordre réel de démonstration : approche, délai d'immobilité,
+   confirmation, puis actions opérationnelles simulées. */
+.incident-demo .stopped-car{translate:0 0;animation:incident-arrival 24s cubic-bezier(.35,.05,.2,1) infinite;will-change:translate,opacity}
+.incident-demo .vehicle-state-label{font-size:12px}
+.incident-demo .detection-ring{opacity:0;animation:none}
+.incident-demo[data-stage="wait"] .vehicle-state-label,.incident-demo[data-stage="detect"] .vehicle-state-label,.incident-demo[data-stage="close"] .vehicle-state-label,.incident-demo[data-stage="dispatch"] .vehicle-state-label,.incident-demo[data-stage="history"] .vehicle-state-label{opacity:1}
+.incident-demo[data-stage="wait"] .stopped-car rect:first-child,.incident-demo[data-stage="detect"] .stopped-car rect:first-child,.incident-demo[data-stage="close"] .stopped-car rect:first-child,.incident-demo[data-stage="dispatch"] .stopped-car rect:first-child,.incident-demo[data-stage="history"] .stopped-car rect:first-child{stroke:var(--accent)}
+.incident-demo[data-stage="detect"] .detection-ring,.incident-demo[data-stage="close"] .detection-ring,.incident-demo[data-stage="dispatch"] .detection-ring,.incident-demo[data-stage="history"] .detection-ring{opacity:1;animation:detect-ring 1.8s ease-out infinite}
+.incident-demo .incident-camera .camera-beam{opacity:.18;animation:beam-alert 24s ease-in-out infinite}
+.incident-demo .incident-alert{opacity:0;animation:incident-show-alert 24s infinite}
+.incident-demo .approach-warning{opacity:0;animation:incident-show-warning 24s infinite}
+.incident-demo .lane-sign .sign-x{opacity:.14;animation:incident-sign-close 24s steps(1,end) infinite}
+.incident-demo .lane-sign .sign-open{opacity:1;animation:incident-sign-open 24s steps(1,end) infinite}
+.incident-demo .lane-sign .sign-closed{opacity:0;animation:incident-sign-label 24s steps(1,end) infinite}
+.incident-demo .car-1,.incident-demo .car-2,.incident-demo .car-3,.incident-demo .car-4,.incident-demo .car-5,.incident-demo .car-6{animation-duration:24s}
+.incident-demo .incident-actions li{transition:opacity .3s,border-color .3s,background .3s}
+.incident-demo[data-stage="approach"] .incident-status{color:#fff!important}
+.incident-demo[data-stage="wait"] .incident-status{color:#fff!important}
+.incident-demo[data-stage="wait"] .incident-delay{color:var(--accent)}
+.incident-demo[data-stage="approach"] .incident-delay,.incident-demo[data-stage="wait"] .incident-delay{color:var(--accent)}
+.incident-demo[data-stage="detect"] .incident-status,.incident-demo[data-stage="close"] .incident-status,.incident-demo[data-stage="dispatch"] .incident-status,.incident-demo[data-stage="history"] .incident-status{color:var(--accent)!important}
+.incident-demo[data-stage="approach"] .incident-caption-close,.incident-demo[data-stage="wait"] .incident-caption-close{display:none}
+.incident-demo[data-stage="approach"] .incident-caption-detect,.incident-demo[data-stage="wait"] .incident-caption-detect{display:inline}
+.incident-demo .incident-heading{font-size:clamp(21px,2vw,29px)}
+.incident-demo[data-stage="approach"] .incident-heading,.incident-demo[data-stage="wait"] .incident-heading{color:#fff}
+@keyframes incident-arrival{0%{translate:0 0;opacity:1}16%{translate:225px 0;opacity:1}91%{translate:225px 0;opacity:1}96%{translate:225px 0;opacity:0}100%{translate:0 0;opacity:0}}
+@keyframes incident-show-alert{0%,40%{opacity:0;transform:translateY(5px)}44%,94%{opacity:1;transform:translateY(0)}98%,100%{opacity:0}}
+@keyframes incident-show-warning{0%,41%{opacity:0}44%,58%{opacity:1}62%,100%{opacity:0}}
+@keyframes incident-sign-close{0%,58%{opacity:.14}61%,75%{opacity:1}78%,100%{opacity:.14}}
+@keyframes incident-sign-open{0%,58%{opacity:1}61%,75%{opacity:0}78%,100%{opacity:1}}
+@keyframes incident-sign-label{0%,58%{opacity:0}61%,75%{opacity:1}78%,100%{opacity:0}}
+@media(prefers-reduced-motion:reduce){.incident-demo .stopped-car{translate:225px 0;opacity:1}.incident-demo .incident-alert{opacity:1}.incident-demo .detection-ring{opacity:.8;animation:none}.incident-demo .sign-x{opacity:1}.incident-demo .sign-open{opacity:0}.incident-demo .sign-closed{opacity:1}.incident-demo .incident-caption-detect{display:none}.incident-demo .incident-caption-close{display:inline}}
+.incident-demo .incident-camera .camera-beam{opacity:.28;animation:beam-scan 5s ease-in-out infinite}
+.incident-demo .incident-camera .beam-left{animation-delay:-2.5s}
+.incident-demo .car-1,.incident-demo .car-2,.incident-demo .car-3{animation:traffic-forward 12s linear infinite}
+.incident-demo .car-1{animation-delay:-2s}.incident-demo .car-2{animation-delay:-6s}.incident-demo .car-3{animation-delay:-9s}
+.incident-demo .car-4,.incident-demo .car-5,.incident-demo .car-6{animation:traffic-reverse 13s linear infinite}
+.incident-demo .car-4{animation-delay:-1s}.incident-demo .car-5{animation-delay:-6s}.incident-demo .car-6{animation-delay:-10s}
+.incident-demo[data-stage="close"] .sign-x,.incident-demo[data-stage="dispatch"] .sign-x{stroke:var(--accent)}
+@keyframes beam-scan{0%,100%{opacity:.16}50%{opacity:.55}}
+@keyframes traffic-forward{from{translate:0 0}to{translate:1200px 0}}
+@keyframes traffic-reverse{from{translate:0 0}to{translate:-1200px 0}}
+@media(prefers-reduced-motion:reduce){.incident-demo .car-1,.incident-demo .car-2,.incident-demo .car-3,.incident-demo .car-4,.incident-demo .car-5,.incident-demo .car-6{animation:none}.incident-demo .camera-beam{animation:none;opacity:.35}}
