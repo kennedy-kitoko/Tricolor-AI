@@ -19,11 +19,9 @@
   themeSelect.addEventListener('change',()=>{document.documentElement.dataset.theme=themeSelect.value;try{localStorage.setItem('traffic-ai-theme',themeSelect.value)}catch{}});
   picker.append(themeLabel,themeSelect);document.querySelector('.nav').append(picker);
   function createProjectVideo(label,videoId='S48Ae4gvRLs'){
-    const youtubeUrl=`https://youtu.be/${videoId}`;
-    const anchor=document.createElement('a');anchor.href=youtubeUrl;anchor.target='_blank';anchor.rel='noopener noreferrer';anchor.className='project-video-cover';anchor.setAttribute('aria-label',label);
-    const img=document.createElement('img');let thumbnailFallback=0;img.src=`https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`;img.alt=`Miniature de la vidéo ${label}`;img.onerror=()=>{if(thumbnailFallback===0){thumbnailFallback=1;img.src=`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`}else{img.onerror=null;img.src='assets/demo-detection-poster.jpg'}};img.referrerPolicy='no-referrer';
-    const play=document.createElement('span');play.className='thumbnail-play';play.textContent='▶';play.setAttribute('aria-hidden','true');
-    const caption=document.createElement('span');caption.className='project-video-caption';caption.textContent=label+' · Regarder sur YouTube ↗';anchor.append(img,play,caption);return anchor;
+    const player=document.createElement('div');player.className='project-video-cover project-video-player';
+    const iframe=document.createElement('iframe');iframe.src=`https://www.youtube-nocookie.com/embed/${videoId}?rel=0`;iframe.title=label;iframe.loading='lazy';iframe.allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';iframe.referrerPolicy='strict-origin-when-cross-origin';iframe.allowFullscreen=true;
+    const caption=document.createElement('span');caption.className='project-video-caption';caption.textContent=label+' · Lecture intégrée à la page';player.append(iframe,caption);return player;
   }
   const demonstrations=document.getElementById('demonstrations');
   const showcase=document.createElement('section');showcase.className='container project-showcase';showcase.setAttribute('aria-label','Présentation vidéo de Traffic AI');showcase.append(createProjectVideo('Découvrir Traffic AI en vidéo','9B49ziIgIeE'));demonstrations.before(showcase);
