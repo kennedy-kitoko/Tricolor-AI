@@ -264,7 +264,7 @@ class ModernDemo(Demo):
                         corner_radius=5).pack(side="left", padx=4)
         ctk.CTkEntry(top, textvariable=self.custom_zone_name, width=118, height=32, corner_radius=8,
                      placeholder_text="Nom de zone / ligne").pack(side="left", padx=(8, 4))
-        self._label(top, "Délai (s)", 10, color=SUBTEXT).pack(side="left", padx=(7, 4))
+        self._label(top, "Arrêt ZN (s)", 10, color=SUBTEXT).pack(side="left", padx=(7, 4))
         ctk.CTkEntry(top, textvariable=self.stationary_threshold_var, width=58, height=32,
                      corner_radius=8, justify="center").pack(side="left")
 
@@ -277,6 +277,17 @@ class ModernDemo(Demo):
         ctk.CTkCheckBox(feature_row, text="Zone interdite (ZT) · alerte de présence", variable=self.forbidden_zone_mode,
                         command=self._toggle_forbidden_zone_mode, fg_color="#ed1c24",
                         hover_color="#c81018", text_color=TEXT, corner_radius=5).pack(side="left", padx=5)
+
+        threshold_row = ctk.CTkFrame(editor, fg_color="transparent")
+        threshold_row.pack(fill="x", padx=12, pady=(2, 2))
+        self._label(threshold_row, "Seuils de cette zone :", 10, color=SUBTEXT).pack(side="left", padx=(0, 8))
+        self._label(threshold_row, "ZN · véhicules max", 10).pack(side="left", padx=(0, 4))
+        ctk.CTkEntry(threshold_row, textvariable=self.zone_vehicle_threshold_var, width=54, height=28,
+                     corner_radius=7, justify="center").pack(side="left", padx=(0, 12))
+        self._label(threshold_row, "ZT · présence (s)", 10, color="#ff8b90").pack(side="left", padx=(0, 4))
+        ctk.CTkEntry(threshold_row, textvariable=self.forbidden_threshold_var, width=54, height=28,
+                     corner_radius=7, justify="center").pack(side="left", padx=(0, 10))
+        self._label(threshold_row, "ZN · immobilité (s) réglée ci-dessus", 9, color=SUBTEXT).pack(side="left", padx=4)
 
         class_row = ctk.CTkFrame(editor, fg_color="transparent")
         class_row.pack(fill="x", padx=12, pady=(2, 1))
@@ -508,6 +519,12 @@ class ModernDemo(Demo):
             ctk.CTkCheckBox(conf_panel, text=display_name, variable=self.class_selection[class_name],
                             fg_color=ACCENT, hover_color=ACCENT_HOVER, corner_radius=5,
                             font=(FONT, 11)).pack(anchor="w", padx=12, pady=4)
+        self._label(scroll, "Règles de congestion", 14, "bold").pack(anchor="w", padx=4, pady=(14, 4))
+        congestion_panel = ctk.CTkFrame(scroll, fg_color=PANEL_ALT, corner_radius=10)
+        congestion_panel.pack(fill="x", padx=3, pady=4)
+        self._entry_row(congestion_panel, "Seuil véhicules caméra", self.camera_vehicle_threshold_var, "véh.")
+        self._label(congestion_panel, "Jaune à 80 % du seuil, rouge au-delà. Une zone nommée peut définir son propre maximum ; une zone interdite garde son délai de présence séparé.",
+                    10, color=SUBTEXT, wraplength=320, justify="left").pack(fill="x", padx=12, pady=(3, 9))
         self._label(scroll, "Style d’annotation", 14, "bold").pack(anchor="w", padx=4, pady=(14, 4))
         self.annotation_menu = ctk.CTkOptionMenu(
             scroll, variable=self.annotation_style,
@@ -817,8 +834,18 @@ class ModernDemo(Demo):
                     "in": self.class_counts(counter.in_count_per_class),
                     "out": self.class_counts(counter.out_count_per_class),
                 })
+            config = self.safe_control_values()
             zone_metrics = [
-                {"name": name, "present": int(metrics.vehicle_count), "max_dwell_s": round(float(metrics.max_dwell_seconds), 1)}
+                {
+                    "name": name,
+                    "present": int(metrics.vehicle_count),
+                    "capacity": int(self.zone_vehicle_thresholds.get(name, config.max_vehicles)),
+                    "max_dwell_s": round(float(metrics.max_dwell_seconds), 1),
+                    "named": name in self.named_zone_names,
+                    "forbidden": name in self.forbidden_zone_names,
+                    "forbidden_threshold_s": round(float(self.forbidden_threshold(name)), 1),
+                    "forbidden_count": sum(1 for alert in self.forbidden_zone_alerts.values() if alert.get("zone") == name),
+                }
                 for name, metrics in self.custom_zone_metrics.items()
             ]
             place = self.camera_location_var.get().strip()
@@ -837,6 +864,7 @@ class ModernDemo(Demo):
                 "longitude": longitude,
                 "active": bool(self.running),
                 "updated_at": time.time(),
+                "camera_vehicle_threshold": int(config.camera_vehicle_threshold),
                 "vehicles": sum(
                     count for class_name, count in class_counts.items()
                     if class_name not in {"person", "personne"}
@@ -1337,6 +1365,8 @@ class ModernDemo(Demo):
             for class_name, variable in self.forbidden_class_buttons.items():
                 variable.set(class_name in forbidden_classes)
             self.stationary_threshold_var.set(str(self.stationary_thresholds.get(key, 6)))
+            self.zone_vehicle_threshold_var.set(str(self.zone_vehicle_thresholds.get(key, self.safe_control_values().max_vehicles)))
+            self.forbidden_threshold_var.set(str(self.forbidden_thresholds.get(key, 6)))
             self.status.set(f"Zone « {key} » sélectionnée. Choisissez ses fonctions et classes, puis cliquez Terminer. Redessinez seulement si vous voulez changer sa forme.")
         elif kind == "line":
             self._selected_line_original = key
@@ -1372,7 +1402,8 @@ class ModernDemo(Demo):
             return
         if kind == "zone":
             for collection in (self.custom_zones, self.custom_zone_class_filters, self.custom_zone_metrics,
-                               self.forbidden_zone_classes, self.stationary_thresholds, self.custom_zone_detectors):
+                               self.forbidden_zone_classes, self.stationary_thresholds, self.zone_vehicle_thresholds,
+                               self.forbidden_thresholds, self.custom_zone_detectors):
                 collection.pop(key, None)
             self.named_zone_names.discard(key)
             self.forbidden_zone_names.discard(key)
@@ -1428,7 +1459,8 @@ class ModernDemo(Demo):
         if kind == "zone":
             self.custom_zones[new_name] = self.custom_zones.pop(old_name)
             for collection in (self.custom_zone_class_filters, self.custom_zone_metrics,
-                               self.forbidden_zone_classes, self.stationary_thresholds, self.custom_zone_detectors):
+                               self.forbidden_zone_classes, self.stationary_thresholds, self.zone_vehicle_thresholds,
+                               self.forbidden_thresholds, self.custom_zone_detectors):
                 if old_name in collection:
                     collection[new_name] = collection.pop(old_name)
             if old_name in self.forbidden_zone_names:
@@ -1464,6 +1496,8 @@ class ModernDemo(Demo):
         self.custom_zone_class_filters.clear()
         self.custom_zone_metrics.clear()
         self.stationary_thresholds.clear()
+        self.zone_vehicle_thresholds.clear()
+        self.forbidden_thresholds.clear()
         self.custom_zone_detectors.clear()
         self.forbidden_zone_classes.clear()
         self.forbidden_zone_names.clear()
@@ -1536,11 +1570,17 @@ class ModernDemo(Demo):
             # an invalid threshold, which would otherwise discard the selected
             # saved polygon while the user is only trying to redraw it.
             try:
-                threshold = float(self.stationary_threshold_var.get())
-                if not np.isfinite(threshold) or threshold <= 0:
-                    raise ValueError
+                if self.named_zone_enabled.get():
+                    stop_threshold = float(self.stationary_threshold_var.get().replace(",", "."))
+                    vehicle_threshold = int(self.zone_vehicle_threshold_var.get())
+                    if not np.isfinite(stop_threshold) or stop_threshold <= 0 or vehicle_threshold < 1:
+                        raise ValueError
+                if self.forbidden_zone_mode.get():
+                    forbidden_threshold = float(self.forbidden_threshold_var.get().replace(",", "."))
+                    if not np.isfinite(forbidden_threshold) or forbidden_threshold <= 0:
+                        raise ValueError
             except (TypeError, ValueError):
-                self.status.set("Le délai de suivi/alerte doit être un nombre supérieur à 0 s.")
+                self.status.set("Vérifiez les seuils : immobilité, capacité ZN et présence interdite doivent être positifs.")
                 return
             if not self.named_zone_enabled.get() and not self.forbidden_zone_mode.get():
                 self.status.set("Sélectionnez Zone nommée, Zone interdite, ou les deux avant de terminer.")
@@ -1559,7 +1599,8 @@ class ModernDemo(Demo):
             super().finish()
             if new_name in self.custom_zones and old_name and old_name != new_name:
                 for collection in (self.custom_zones, self.custom_zone_class_filters, self.custom_zone_metrics,
-                                   self.forbidden_zone_classes, self.stationary_thresholds, self.custom_zone_detectors):
+                                   self.forbidden_zone_classes, self.stationary_thresholds, self.zone_vehicle_thresholds,
+                                   self.forbidden_thresholds, self.custom_zone_detectors):
                     collection.pop(old_name, None)
                 self.forbidden_zone_names.discard(old_name)
                 if old_name in self.named_zone_names:

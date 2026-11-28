@@ -107,6 +107,8 @@ class ZoneProfile(BaseModel):
     forbidden_zones: set[str] = Field(default_factory=set)
     named_zones: set[str] = Field(default_factory=set)
     stationary_thresholds: dict[str, float] = Field(default_factory=dict)
+    zone_vehicle_thresholds: dict[str, int] = Field(default_factory=dict)
+    forbidden_thresholds: dict[str, float] = Field(default_factory=dict)
     count_lines: dict[str, tuple[tuple[float, float], tuple[float, float]]] = Field(default_factory=dict)
     count_line_directions: dict[str, Literal["in", "out"]] = Field(default_factory=dict)
     wrong_way_lines: set[str] = Field(default_factory=set)
@@ -146,6 +148,13 @@ class ZoneProfile(BaseModel):
         if any(not name.strip() or not math.isfinite(seconds) or seconds <= 0
                for name, seconds in self.stationary_thresholds.items()):
             raise ValueError("Le seuil d’immobilité doit être positif pour chaque zone.")
+        if any(not name.strip() or threshold < 1 for name, threshold in self.zone_vehicle_thresholds.items()):
+            raise ValueError("Le seuil de véhicules doit être au moins égal à 1 pour chaque zone nommée.")
+        if any(not name.strip() or not math.isfinite(seconds) or seconds <= 0
+               for name, seconds in self.forbidden_thresholds.items()):
+            raise ValueError("Le délai de présence interdite doit être positif pour chaque zone.")
+        if (set(self.stationary_thresholds) | set(self.zone_vehicle_thresholds) | set(self.forbidden_thresholds)) - set(self.custom_zones):
+            raise ValueError("Un seuil référence une zone absente du profil.")
         return self
 
 
@@ -170,6 +179,7 @@ class AdaptiveConfig(BaseModel):
     """Paramètres validés du protocole adaptatif."""
 
     max_vehicles: int = Field(default=10, ge=1)
+    camera_vehicle_threshold: int = Field(default=20, ge=1, le=10000)
     max_wait: float = Field(default=60.0, ge=0.0)
     min_green: float = Field(default=15.0, ge=0.0)
     max_green: float = Field(default=60.0, ge=0.0)
@@ -370,6 +380,8 @@ class Demo(ctk.CTk):
         self.forbidden_zone_mode = ctk.BooleanVar(value=False)
         self.custom_zone_metrics = {}
         self.stationary_thresholds = {}
+        self.zone_vehicle_thresholds = {}
+        self.forbidden_thresholds = {}
         self.stationary_alerts = {}
         self.forbidden_zone_alerts = {}
         self.custom_zone_detectors = {}
@@ -398,6 +410,8 @@ class Demo(ctk.CTk):
         self.custom_zone_name = ctk.StringVar(value="Zone 1")
         self.custom_zone_classes = ctk.StringVar(value="car,person,motorcycle")
         self.stationary_threshold_var = ctk.StringVar(value="6")
+        self.zone_vehicle_threshold_var = ctk.StringVar(value="20")
+        self.forbidden_threshold_var = ctk.StringVar(value="6")
         self.zones_enabled = False
         self.zone_detectors = {d: {"in": None, "out": None} for d in DIRECTIONS}
         self.draft = []
@@ -421,6 +435,8 @@ class Demo(ctk.CTk):
             os.environ.get("TRICOLOR_TELEGRAM_CONFIG", str(self.config_path.parent / "telegram.json"))
         )
         config = self.read_control_config()
+        self.zone_vehicle_threshold_var.set(str(config.max_vehicles))
+        self.forbidden_threshold_var.set(str(config.stationary_alert_delay))
         self.direction = ctk.StringVar(value="N")
         self.role = ctk.StringVar(value="in")
         preferred_model = self.data_dir / "traffic-P1.engine"
@@ -443,6 +459,7 @@ class Demo(ctk.CTk):
         self.performance_status = ctk.StringVar(value="0.0 FPS")
         self.record_button_text = ctk.StringVar(value="Enregistrer vidéo")
         self.max_vehicles_var = ctk.StringVar(value=str(config.max_vehicles))
+        self.camera_vehicle_threshold_var = ctk.StringVar(value=str(config.camera_vehicle_threshold))
         self.max_wait_var = ctk.StringVar(value=str(config.max_wait))
         self.min_green_var = ctk.StringVar(value=str(config.min_green))
         self.max_green_var = ctk.StringVar(value=str(config.max_green))
@@ -870,6 +887,7 @@ class Demo(ctk.CTk):
     def control_values(self):
         return AdaptiveConfig(
             max_vehicles=int(self.max_vehicles_var.get()),
+            camera_vehicle_threshold=int(self.camera_vehicle_threshold_var.get()),
             max_wait=float(self.max_wait_var.get()),
             min_green=float(self.min_green_var.get()),
             max_green=float(self.max_green_var.get()),
@@ -906,6 +924,16 @@ class Demo(ctk.CTk):
             return self.stationary_thresholds[zone_name]
         try:
             value = float(self.stationary_alert_delay_var.get().replace(",", "."))
+            return value if math.isfinite(value) and 1.0 <= value <= 3600.0 else 6.0
+        except (TypeError, ValueError):
+            return 6.0
+
+    def forbidden_threshold(self, zone_name: str) -> float:
+        """Délai propre à la zone interdite, indépendant du suivi d’arrêt ZN."""
+        if zone_name in self.forbidden_thresholds:
+            return self.forbidden_thresholds[zone_name]
+        try:
+            value = float(self.forbidden_threshold_var.get().replace(",", "."))
             return value if math.isfinite(value) and 1.0 <= value <= 3600.0 else 6.0
         except (TypeError, ValueError):
             return 6.0
@@ -1701,7 +1729,8 @@ class Demo(ctk.CTk):
             previous_name = getattr(self, "_selected_zone_original", None)
             if previous_name and previous_name != name:
                 for collection in (self.custom_zone_class_filters, self.custom_zone_metrics, self.forbidden_zone_classes,
-                                   self.stationary_thresholds, self.custom_zone_detectors):
+                                   self.stationary_thresholds, self.zone_vehicle_thresholds, self.forbidden_thresholds,
+                                   self.custom_zone_detectors):
                     collection.pop(previous_name, None)
                 self.named_zone_names.discard(previous_name)
                 self.forbidden_zone_names.discard(previous_name)
@@ -1729,11 +1758,23 @@ class Demo(ctk.CTk):
                 self.custom_zone_metrics.pop(name, None)
                 self.named_zone_names.discard(name)
             try:
-                threshold = float(self.stationary_threshold_var.get())
-                if not math.isfinite(threshold) or threshold <= 0:
-                    raise ValueError("Le seuil doit être supérieur à zéro.")
-                if named_feature or self.forbidden_zone_mode.get():
-                    self.stationary_thresholds[name] = threshold
+                if named_feature:
+                    stop_threshold = float(self.stationary_threshold_var.get().replace(",", "."))
+                    vehicle_threshold = int(self.zone_vehicle_threshold_var.get())
+                    if not math.isfinite(stop_threshold) or stop_threshold <= 0 or vehicle_threshold < 1:
+                        raise ValueError("Les seuils de la zone nommée doivent être supérieurs à zéro.")
+                    self.stationary_thresholds[name] = stop_threshold
+                    self.zone_vehicle_thresholds[name] = vehicle_threshold
+                else:
+                    self.stationary_thresholds.pop(name, None)
+                    self.zone_vehicle_thresholds.pop(name, None)
+                if self.forbidden_zone_mode.get():
+                    forbidden_threshold = float(self.forbidden_threshold_var.get().replace(",", "."))
+                    if not math.isfinite(forbidden_threshold) or forbidden_threshold <= 0:
+                        raise ValueError("Le délai de présence interdite doit être supérieur à zéro.")
+                    self.forbidden_thresholds[name] = forbidden_threshold
+                else:
+                    self.forbidden_thresholds.pop(name, None)
             except ValueError as exc:
                 self.custom_zones.pop(name, None)
                 self.custom_zone_class_filters.pop(name, None)
@@ -1741,7 +1782,10 @@ class Demo(ctk.CTk):
                 self.named_zone_names.discard(name)
                 self.forbidden_zone_names.discard(name)
                 self.forbidden_zone_classes.pop(name, None)
-                self.status.set(f"Délai de suivi/alerte invalide : {exc}")
+                self.stationary_thresholds.pop(name, None)
+                self.zone_vehicle_thresholds.pop(name, None)
+                self.forbidden_thresholds.pop(name, None)
+                self.status.set(f"Seuil de zone invalide : {exc}")
                 self.draft = []
                 self.draw()
                 return
@@ -1768,11 +1812,16 @@ class Demo(ctk.CTk):
 
     def clear(self):
         if self.custom_zone_mode.get():
-            self.custom_zones.pop(self.custom_zone_name.get().strip(), None)
-            self.custom_zone_class_filters.pop(self.custom_zone_name.get().strip(), None)
-            self.custom_zone_metrics.pop(self.custom_zone_name.get().strip(), None)
-            self.forbidden_zone_classes.pop(self.custom_zone_name.get().strip(), None)
-            self.forbidden_zone_names.discard(self.custom_zone_name.get().strip())
+            name = self.custom_zone_name.get().strip()
+            self.custom_zones.pop(name, None)
+            self.custom_zone_class_filters.pop(name, None)
+            self.custom_zone_metrics.pop(name, None)
+            self.forbidden_zone_classes.pop(name, None)
+            self.stationary_thresholds.pop(name, None)
+            self.zone_vehicle_thresholds.pop(name, None)
+            self.forbidden_thresholds.pop(name, None)
+            self.named_zone_names.discard(name)
+            self.forbidden_zone_names.discard(name)
         else:
             self.zones[self.direction.get()][self.role.get()] = []
         self.draft = []
@@ -1792,7 +1841,7 @@ class Demo(ctk.CTk):
         )
         if path:
             h,w = self.frame.shape[:2]
-            Path(path).write_text(json.dumps({"size":[w,h],"zones":self.zones,"custom_zones":self.custom_zones,"named_zones":sorted(self.named_zone_names),"custom_zone_classes":{k: sorted(v) for k,v in self.custom_zone_class_filters.items()},"forbidden_zone_classes":{k: sorted(v) for k,v in self.forbidden_zone_classes.items()},"forbidden_zones":sorted(self.forbidden_zone_names),"stationary_thresholds":self.stationary_thresholds,"count_lines":self.count_lines,"count_line_directions":self.count_line_directions,"wrong_way_lines":sorted(self.wrong_way_lines),"speed_calibration":self.speed_calibration or None}, indent=2), encoding="utf-8")
+            Path(path).write_text(json.dumps({"size":[w,h],"zones":self.zones,"custom_zones":self.custom_zones,"named_zones":sorted(self.named_zone_names),"custom_zone_classes":{k: sorted(v) for k,v in self.custom_zone_class_filters.items()},"forbidden_zone_classes":{k: sorted(v) for k,v in self.forbidden_zone_classes.items()},"forbidden_zones":sorted(self.forbidden_zone_names),"stationary_thresholds":self.stationary_thresholds,"zone_vehicle_thresholds":self.zone_vehicle_thresholds,"forbidden_thresholds":self.forbidden_thresholds,"count_lines":self.count_lines,"count_line_directions":self.count_line_directions,"wrong_way_lines":sorted(self.wrong_way_lines),"speed_calibration":self.speed_calibration or None}, indent=2), encoding="utf-8")
             values = self.zone_profile_names()
             self.zone_menu.configure(values=values)
             self.zone_choice.set(Path(path).name)
@@ -1864,8 +1913,12 @@ class Demo(ctk.CTk):
                     if class_name in self.class_selection:
                         self.class_selection[class_name].set(True)
             self.stationary_thresholds = {str(name): float(value) for name, value in data.get("stationary_thresholds", {}).items()}
+            self.zone_vehicle_thresholds = {str(name): int(value) for name, value in data.get("zone_vehicle_thresholds", {}).items()}
+            self.forbidden_thresholds = {str(name): float(value) for name, value in data.get("forbidden_thresholds", {}).items()}
             for name in self.custom_zones:
                 self.stationary_thresholds.setdefault(name, 6.0)
+                self.zone_vehicle_thresholds.setdefault(name, 20)
+                self.forbidden_thresholds.setdefault(name, 6.0)
             self.count_lines = {str(name): tuple(tuple(point) for point in points) for name, points in data.get("count_lines", {}).items()}
             self.count_line_directions = {
                 name: data.get("count_line_directions", {}).get(name, "in")
@@ -2346,7 +2399,7 @@ class Demo(ctk.CTk):
                         if is_violation:
                             entered_at = forbidden_entries.setdefault(name, now)
                             elapsed_in_zone = max(0.0, now - entered_at)
-                            if elapsed_in_zone >= self.stationary_threshold(name):
+                            if elapsed_in_zone >= self.forbidden_threshold(name):
                                 event_key = f"forbidden:{name}:{tid}"
                                 self.forbidden_zone_alerts[event_key] = {
                                     "event_key": event_key, "track_id": tid, "class": raw_class,
@@ -2715,16 +2768,17 @@ class Demo(ctk.CTk):
         if self.custom_zone_metrics:
             for card_key, (name, metrics) in zip(DIRECTIONS, self.custom_zone_metrics.items()):
                 self.card_titles[card_key].configure(text=name)
-                load = max(metrics.vehicle_count / max(1, config.max_vehicles), metrics.max_dwell_seconds / max(1.0, config.max_wait))
+                zone_capacity = max(1, self.zone_vehicle_thresholds.get(name, config.max_vehicles))
+                load = max(metrics.vehicle_count / zone_capacity, metrics.max_dwell_seconds / max(1.0, config.max_wait))
                 classes = ", ".join(sorted(self.custom_zone_class_filters.get(name, set()))) or "toutes"
                 self.cards[card_key].configure(
-                    text=f"Présents : {metrics.vehicle_count}\nTemps maximal : {metrics.max_dwell_seconds:.1f} s\nClasses : {classes}",
-                    text_color="#fca5a5" if load >= 1 else "#d1fae5",
+                    text=f"Présents : {metrics.vehicle_count} / {zone_capacity}\nTemps maximal : {metrics.max_dwell_seconds:.1f} s\nClasses : {classes}",
+                    text_color="#fca5a5" if load > 1 else "#fcd34d" if load >= 0.8 else "#d1fae5",
                 )
             for card_key in list(DIRECTIONS)[len(self.custom_zone_metrics):]:
                 self.card_titles[card_key].configure(text="Zone libre")
                 self.cards[card_key].configure(text="—", text_color="#64748b")
-            alerts = [name for name, metrics in self.custom_zone_metrics.items() if metrics.vehicle_count >= config.max_vehicles or metrics.max_dwell_seconds >= config.max_wait]
+            alerts = [name for name, metrics in self.custom_zone_metrics.items() if metrics.vehicle_count > self.zone_vehicle_thresholds.get(name, config.max_vehicles) or metrics.max_dwell_seconds >= config.max_wait]
         for d in DIRECTIONS:
             if self.custom_zone_metrics:
                 continue
@@ -2814,21 +2868,24 @@ class Demo(ctk.CTk):
         chart.delete("all")
         width, height = 325, 110
         config = self.safe_control_values()
-        threshold = config.max_vehicles
         items = list(self.custom_zone_metrics.items()) if self.custom_zone_metrics else [(d, self.zone_metrics[d]) for d in DIRECTIONS]
-        maximum = max(1, threshold, *(m.vehicle_count for _, m in items))
-        threshold_y = 86 - int(70 * threshold / maximum)
-        chart.create_line(8, threshold_y, 317, threshold_y, fill="#ef4444", dash=(4, 3))
-        chart.create_text(313, max(7, threshold_y - 6), anchor="e", text=f"max {threshold}", fill="#fca5a5", font=("Segoe UI", 8))
+        thresholds = [
+            max(1, self.zone_vehicle_thresholds.get(name, config.max_vehicles)) if self.custom_zone_metrics else config.max_vehicles
+            for name, _ in items
+        ]
+        maximum = max(1, *thresholds, *(m.vehicle_count for _, m in items))
         bar_width = 48
         for index, (name, metrics) in enumerate(items[:4]):
+            threshold = thresholds[index]
             x1 = 20 + index * 76
             bar_height = int(70 * metrics.vehicle_count / maximum)
             load = max(metrics.vehicle_count / max(1, threshold), metrics.average_wait_seconds / max(1.0, config.max_wait))
-            color = "#ef4444" if load >= 1 else "#f59e0b" if load >= 0.8 else UI["green"]
+            color = "#ef4444" if load > 1 else "#f59e0b" if load >= 0.8 else UI["green"]
+            threshold_y = 86 - int(70 * threshold / maximum)
+            chart.create_line(x1, threshold_y, x1 + bar_width, threshold_y, fill="#fca5a5", dash=(3, 2))
             chart.create_rectangle(x1, 86 - bar_height, x1 + bar_width, 86, fill=color, outline="")
             chart.create_text(x1 + bar_width / 2, 96, text=name[:9], fill=UI["green_light"], font=("Segoe UI", 8, "bold"))
-            chart.create_text(x1 + bar_width / 2, max(10, 80 - bar_height), text=str(metrics.vehicle_count), fill="#f8fafc", font=("Segoe UI", 10, "bold"))
+            chart.create_text(x1 + bar_width / 2, max(10, 80 - bar_height), text=f"{metrics.vehicle_count}/{threshold}", fill="#f8fafc", font=("Segoe UI", 9, "bold"))
 
     def draw_performance_chart(self):
         chart = self.performance_chart
