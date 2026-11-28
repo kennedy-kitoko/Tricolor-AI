@@ -18,15 +18,15 @@
   themeSelect.value=savedTheme==='green'?'green':'red';document.documentElement.dataset.theme=themeSelect.value;
   themeSelect.addEventListener('change',()=>{document.documentElement.dataset.theme=themeSelect.value;try{localStorage.setItem('traffic-ai-theme',themeSelect.value)}catch{}});
   picker.append(themeLabel,themeSelect);document.querySelector('.nav').append(picker);
-  const youtubeUrl='https://youtu.be/S48Ae4gvRLs';
-  function createProjectVideo(label){
+  function createProjectVideo(label,videoId='S48Ae4gvRLs'){
+    const youtubeUrl=`https://youtu.be/${videoId}`;
     const anchor=document.createElement('a');anchor.href=youtubeUrl;anchor.target='_blank';anchor.rel='noopener noreferrer';anchor.className='project-video-cover';anchor.setAttribute('aria-label',label);
-    const img=document.createElement('img');let thumbnailFallback=0;img.src='https://i.ytimg.com/vi/S48Ae4gvRLs/maxresdefault.jpg';img.alt='Miniature de la vidéo Découvrir Traffic AI';img.onerror=()=>{if(thumbnailFallback===0){thumbnailFallback=1;img.src='https://i.ytimg.com/vi/S48Ae4gvRLs/hqdefault.jpg'}else{img.onerror=null;img.src='assets/demo-detection-poster.jpg'}};img.referrerPolicy='no-referrer';
+    const img=document.createElement('img');let thumbnailFallback=0;img.src=`https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`;img.alt=`Miniature de la vidéo ${label}`;img.onerror=()=>{if(thumbnailFallback===0){thumbnailFallback=1;img.src=`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`}else{img.onerror=null;img.src='assets/demo-detection-poster.jpg'}};img.referrerPolicy='no-referrer';
     const play=document.createElement('span');play.className='thumbnail-play';play.textContent='▶';play.setAttribute('aria-hidden','true');
     const caption=document.createElement('span');caption.className='project-video-caption';caption.textContent=label+' · Regarder sur YouTube ↗';anchor.append(img,play,caption);return anchor;
   }
   const demonstrations=document.getElementById('demonstrations');
-  const showcase=document.createElement('section');showcase.className='container project-showcase';showcase.setAttribute('aria-label','Présentation vidéo de Traffic AI');showcase.append(createProjectVideo('Découvrir Traffic AI en vidéo'));demonstrations.before(showcase);
+  const showcase=document.createElement('section');showcase.className='container project-showcase';showcase.setAttribute('aria-label','Présentation vidéo de Traffic AI');showcase.append(createProjectVideo('Découvrir Traffic AI en vidéo','9B49ziIgIeE'));demonstrations.before(showcase);
   const prototype=document.querySelector('[data-demo="detection"]');
   prototype.querySelector('.demo-media').replaceWith(createProjectVideo('VIDÉO ANNOTÉE / PROTOTYPE'));
   prototype.querySelector('.upload-label')?.remove();
@@ -90,3 +90,4 @@
   const protocol=document.createElement('div');protocol.className='traffic-protocol';protocol.innerHTML='<strong>Traffic AI — Contrôle adaptatif par intelligence artificielle et coordination des feux à l’échelle de la ville pour optimiser la circulation urbaine.</strong><p>Observer toutes les 5 secondes. Respecter un vert minimum de 15 secondes et un plafond continu de 60 secondes dans la configuration expérimentale. Prolonger la phase sans remettre le compteur à zéro, ou engager une transition jaune de 5 secondes. Les décisions de l’IA restent encadrées par le Traffic Protocol.</p><p>Lorsqu’un carrefour libère un groupe de véhicules, son voisin reçoit une annonce d’arrivées. Les lignes d’approche confirment les flux ; la capacité aval doit être vérifiée pour éviter de déplacer la congestion. Cette coordination est un objectif de développement, pas une performance déjà démontrée.</p>';document.querySelector('.architecture').after(protocol);
   document.querySelector('#videoDialog p').textContent='La première vidéo présente un traitement annoté du prototype. La seconde est une animation conceptuelle. Elles ne constituent pas une mesure de réduction des embouteillages.';
 })();
+
