@@ -837,7 +837,11 @@ class ModernDemo(Demo):
                 "longitude": longitude,
                 "active": bool(self.running),
                 "updated_at": time.time(),
-                "vehicles": int(len(tracked)) if tracked is not None else 0,
+                "vehicles": sum(
+                    count for class_name, count in class_counts.items()
+                    if class_name not in {"person", "personne"}
+                ),
+                "objects": int(len(tracked)) if tracked is not None else 0,
                 "classes": class_counts,
                 "stops": int(len(self.stationary_alerts)),
                 "forbidden_alerts": int(len(self.forbidden_zone_alerts)),
