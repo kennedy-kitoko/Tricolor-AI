@@ -100,7 +100,7 @@ class ZoneProfile(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     size: tuple[int, int]
-    zones: dict[str, dict[str, list[tuple[float, float]]]]
+    zones: dict[str, dict[str, list[tuple[float, float]]]] = Field(default_factory=dict)
     custom_zones: dict[str, list[tuple[float, float]]] = Field(default_factory=dict)
     custom_zone_classes: dict[str, list[str]] = Field(default_factory=dict)
     forbidden_zone_classes: dict[str, list[str]] = Field(default_factory=dict)
@@ -116,9 +116,17 @@ class ZoneProfile(BaseModel):
     def validate_profile(self):
         if self.size[0] <= 0 or self.size[1] <= 0:
             raise ValueError("La résolution du profil de zones doit être positive.")
-        missing = set(DIRECTIONS) - set(self.zones)
-        if missing:
-            raise ValueError(f"Directions absentes du profil : {', '.join(sorted(missing))}.")
+        # A profile can describe a full 4-way intersection, a few approach
+        # polygons, only custom zones, or only counting lines. Normalize all
+        # these formats to the same internal shape without requiring empty
+        # native intersection polygons in a line/zone-only JSON.
+        self.zones = {
+            direction: {
+                role: list(self.zones.get(direction, {}).get(role, []))
+                for role in ("in", "out")
+            }
+            for direction in DIRECTIONS
+        }
         for direction in DIRECTIONS:
             for role in ("in", "out"):
                 points = self.zones[direction].get(role)
@@ -1978,11 +1986,13 @@ class Demo(ctk.CTk):
         is_live_camera = bool(self.source and str(self.source).startswith(("http://", "https://")))
         # Un profil explicitement "Sans zones" autorise l'inférence seule.
         # La validation des 8 polygones reste active uniquement pour un profil de zones.
-        if missing and self.zones_enabled and not has_custom_zone and not is_live_camera:
-            messagebox.showwarning("Zones", "Dessiner 4 entrées et 4 sorties : "+", ".join(missing))
-            return
+        # Missing native polygons only disable their corresponding metrics.
+        # Do not block video analysis: a loaded profile may intentionally
+        # contain named zones or count lines rather than an 8-polygon map.
         if missing and not self.zones_enabled:
             self.status.set("Inférence sans zones : métriques de zones en attente d'un profil.")
+        elif missing and self.zones_enabled:
+            self.status.set("Profil chargé : analyse avec les zones et lignes dessinées; voies natives absentes ignorées.")
         elif missing and is_live_camera:
             self.status.set("Caméra en direct : inférence active, dessinez les zones pour activer les métriques.")
         self.pause()
@@ -2153,6 +2163,14 @@ class Demo(ctk.CTk):
                 self.tracker = sv.ByteTrack(track_activation_threshold=0.1)
             tracked = self.tracker.update_with_detections(detected)
             self.tracked_for_click = tracked
+            active_track_ids = (
+                {int(track_id) for track_id in tracked.tracker_id if int(track_id) >= 0}
+                if tracked.tracker_id is not None else set()
+            )
+            self.track_speeds = {
+                track_id: speed for track_id, speed in self.track_speeds.items()
+                if track_id in active_track_ids
+            }
             should_render = self.writer is not None or self.index % self.display_every == 0
             for metrics in self.zone_metrics.values():
                 metrics.vehicle_count = 0
@@ -2242,6 +2260,11 @@ class Demo(ctk.CTk):
                 for i, identifier in enumerate(tracked.tracker_id):
                     tid = int(identifier)
                     if tid < 0: continue
+                    raw_speed_class = str(predictions.names[int(tracked.class_id[i])]).lower().strip() if tracked.class_id is not None else ""
+                    raw_speed_class = {"camion": "truck", "moto": "motorcycle", "motorbike": "motorcycle",
+                                       "bike": "motorcycle", "autobus": "bus"}.get(raw_speed_class, raw_speed_class)
+                    if raw_speed_class not in VEHICLES:
+                        continue
                     x1,y1,x2,y2 = tracked.xyxy[i]
                     center = ((float(x1)+float(x2))/2,(float(y1)+float(y2))/2)
                     foot = np.asarray([[[center[0], float(y2)]]], dtype=np.float32)
@@ -2516,6 +2539,8 @@ class Demo(ctk.CTk):
                     else:
                         class_name = ""
                     class_name = class_name.lower().strip()
+                    class_name = {"camion": "truck", "moto": "motorcycle", "motorbike": "motorcycle",
+                                  "bike": "motorcycle", "autobus": "bus"}.get(class_name, class_name)
                     if class_name not in DETECTABLE_CLASSES:
                         detection_labels.append("")
                         continue
@@ -2643,6 +2668,9 @@ class Demo(ctk.CTk):
                 self.dashboard()
                 self.draw()
                 self.status.set(f"{Path(self.source).name} | {now:.1f} s | {len(tracked)} véhicules")
+                publish_map_snapshot = getattr(self, "_publish_map_snapshot", None)
+                if publish_map_snapshot is not None:
+                    publish_map_snapshot()
         except Exception as exc:
             self.pause()
             self.report_error("Traitement", exc)
@@ -2651,6 +2679,18 @@ class Demo(ctk.CTk):
 
     def dashboard(self):
         self.update_line_dashboard()
+        if hasattr(self, "speed_metrics_var"):
+            current_speeds = [value for value, unit in self.track_speeds.values() if unit == "km/h"]
+            if current_speeds and self.show_speed_labels.get():
+                self.speed_metrics_var.set(
+                    f"Vitesses calculées : {len(current_speeds)} véhicule(s) · "
+                    f"moyenne {sum(current_speeds) / len(current_speeds):.1f} km/h · "
+                    f"max {max(current_speeds):.1f} km/h"
+                )
+            elif self.show_speed_labels.get() and self.speed_transform is not None:
+                self.speed_metrics_var.set("Vitesses calculées : en attente du suivi des véhicules…")
+            else:
+                self.speed_metrics_var.set("Vitesses calculées : désactivées ou calibrage requis")
         config = self.safe_control_values()
         if not self.zones_enabled:
             for d in DIRECTIONS:

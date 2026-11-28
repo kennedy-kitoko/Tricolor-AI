@@ -44,6 +44,7 @@ services:
       - ./app_modern.py:/app/app_modern.py:ro
       - ./app.py:/app/app.py:ro
       - ./recordings_server.py:/app/recordings_server.py:ro
+      - ./camera_map.html:/app/camera_map.html:ro
       - ./start_tk_vnc_modern.sh:/usr/local/bin/start_tk_vnc_modern.sh:ro
 
 volumes:

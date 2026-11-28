@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import html
+import json
 import mimetypes
 import os
+import hashlib
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 
 ROOT = Path(os.environ.get("TRICOLOR_EXPORT_DIR", "/exports")).resolve()
+CONFIG_FILE = Path(os.environ.get("TRICOLOR_CONFIG", "/root/.config/tricolorai/control_config.json"))
+CAMERAS_FILE = CONFIG_FILE.parent / "cameras.json"
+LIVE_DIR = Path("/tmp/tricolor-map")
 CHUNK_SIZE = 1024 * 1024
 TRANSCODE_LOCK = threading.Lock()
 
@@ -26,9 +31,116 @@ class RecordingsHandler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         self._serve(send_body=True)
 
+    def do_POST(self):  # noqa: N802
+        if urlsplit(self.path).path != "/api/cameras":
+            self.send_error(404, "Not found")
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 16_384:
+                raise ValueError("Taille de requête invalide")
+            item = json.loads(self.rfile.read(length).decode("utf-8"))
+            name = str(item.get("name", "")).strip()[:80]
+            source = str(item.get("source", "")).strip()[:400]
+            latitude, longitude = float(item["latitude"]), float(item["longitude"])
+            if not name or not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+                raise ValueError("Nom ou coordonnées invalides")
+            camera_id = str(item.get("id") or hashlib.sha256(
+                f"{name}|{latitude:.6f}|{longitude:.6f}|{source}".encode("utf-8")
+            ).hexdigest()[:16])
+            CAMERAS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                cameras = json.loads(CAMERAS_FILE.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                cameras = []
+            if not isinstance(cameras, list):
+                cameras = []
+            camera = {"id": camera_id, "name": name, "source": source,
+                      "latitude": latitude, "longitude": longitude}
+            cameras = [existing for existing in cameras if str(existing.get("id")) != camera_id]
+            cameras.append(camera)
+            temporary = CAMERAS_FILE.with_suffix(".tmp")
+            temporary.write_text(json.dumps(cameras, ensure_ascii=False, indent=2), encoding="utf-8")
+            temporary.replace(CAMERAS_FILE)
+            self._json_response(200, {"ok": True, "camera": camera})
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+            self._json_response(400, {"ok": False, "error": str(exc)})
+
+    def do_DELETE(self):  # noqa: N802
+        request = urlsplit(self.path)
+        if request.path != "/api/cameras":
+            self.send_error(404, "Not found")
+            return
+        camera_id = parse_qs(request.query).get("id", [""])[0]
+        if not camera_id or len(camera_id) > 64 or any(not (char.isalnum() or char in "-_") for char in camera_id):
+            self._json_response(400, {"ok": False, "error": "Identifiant de caméra invalide"})
+            return
+        try:
+            cameras = json.loads(CAMERAS_FILE.read_text(encoding="utf-8"))
+            if not isinstance(cameras, list):
+                cameras = []
+            remaining = [camera for camera in cameras if isinstance(camera, dict) and str(camera.get("id")) != camera_id]
+            if len(remaining) == len(cameras):
+                self._json_response(404, {"ok": False, "error": "Caméra introuvable"})
+                return
+            temporary = CAMERAS_FILE.with_suffix(".tmp")
+            temporary.write_text(json.dumps(remaining, ensure_ascii=False, indent=2), encoding="utf-8")
+            temporary.replace(CAMERAS_FILE)
+            self._json_response(200, {"ok": True, "deleted": camera_id})
+        except (OSError, json.JSONDecodeError) as exc:
+            self._json_response(500, {"ok": False, "error": str(exc)})
+
     def _serve(self, send_body: bool) -> None:
         request = urlsplit(self.path)
         raw_path = unquote(request.path).lstrip("/")
+        if raw_path == "map":
+            target = Path("/app/camera_map.html")
+            if not target.is_file():
+                self.send_error(404, "Camera map not installed")
+                return
+            body = target.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if send_body:
+                self.wfile.write(body)
+            return
+        if raw_path == "api/cameras":
+            try:
+                cameras = json.loads(CAMERAS_FILE.read_text(encoding="utf-8"))
+                if not isinstance(cameras, list):
+                    cameras = []
+            except (OSError, json.JSONDecodeError):
+                cameras = []
+            try:
+                active = json.loads((LIVE_DIR / "live.json").read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                active = None
+            self._json_response(200, {"cameras": cameras, "active": active}, send_body=send_body)
+            return
+        if raw_path == "api/live.json":
+            try:
+                live = json.loads((LIVE_DIR / "live.json").read_text(encoding="utf-8"))
+                self._json_response(200, live, send_body=send_body)
+            except (OSError, json.JSONDecodeError):
+                self._json_response(200, {"active": False, "camera": None}, send_body=send_body)
+            return
+        if raw_path == "api/frame.jpg":
+            target = LIVE_DIR / "frame.jpg"
+            if not target.is_file():
+                self.send_error(404, "Aucune image de flux active")
+                return
+            size = target.stat().st_size
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if send_body:
+                self.wfile.write(target.read_bytes())
+            return
         if not raw_path:
             self._listing(send_body)
             return
@@ -162,12 +274,22 @@ class RecordingsHandler(BaseHTTPRequestHandler):
             "<!doctype html><meta charset='utf-8'><title>Vidéos Traffic AI</title>"
             "<style>body{font:16px system-ui;background:#101411;color:#f4f7f2;max-width:900px;"
             "margin:40px auto;padding:0 20px}a{color:#72f000}li{padding:12px 0;border-bottom:1px solid #354239}</style>"
-            "<h1>Vidéos enregistrées · Traffic AI</h1><ul>"
+            "<h1>Vidéos enregistrées · Traffic AI</h1><p><a href='/map'>Ouvrir la carte des caméras</a></p><ul>"
             + "".join(rows)
             + "</ul>"
         ).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if send_body:
+            self.wfile.write(body)
+
+    def _json_response(self, status: int, payload: dict, send_body: bool = True) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
