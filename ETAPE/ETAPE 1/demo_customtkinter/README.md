@@ -45,4 +45,3 @@ python app.py
 ## Compatibilité TensorRT
 
 Les engines TensorRT sont liés à leur configuration d’export (GPU, version TensorRT/CUDA et dimensions d’entrée). L’application laisse Ultralytics lire la forme d’entrée enregistrée dans l’engine au lieu d’imposer une taille de 640 pixels. Un engine créé pour un autre matériel ou une autre version TensorRT peut devoir être réexporté.
-

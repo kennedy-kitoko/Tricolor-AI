@@ -40,4 +40,3 @@ sleep 1
 python /app/app.py &
 APP_PID=$!
 wait "$APP_PID"
-

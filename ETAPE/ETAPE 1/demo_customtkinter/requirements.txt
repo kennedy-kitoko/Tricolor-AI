@@ -11,4 +11,3 @@ streamlit-drawable-canvas==0.9.3
 streamlit-webrtc==0.79.1
 av==18.1.0
 onnxruntime-gpu==1.23.2
-

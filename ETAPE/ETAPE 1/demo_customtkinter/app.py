@@ -87,6 +87,14 @@ class LineMetrics(BaseModel):
     outgoing: dict[str, int] = Field(default_factory=dict)
 
 
+class SpeedCalibration(BaseModel):
+    """Calibration de perspective d’une surface plane mesurée en mètres."""
+
+    source_points: tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]]
+    width_m: float = Field(gt=0, allow_inf_nan=False)
+    length_m: float = Field(gt=0, allow_inf_nan=False)
+
+
 class ZoneProfile(BaseModel):
     """Format validé d'un fichier zones_*.json."""
 
@@ -95,8 +103,14 @@ class ZoneProfile(BaseModel):
     zones: dict[str, dict[str, list[tuple[float, float]]]]
     custom_zones: dict[str, list[tuple[float, float]]] = Field(default_factory=dict)
     custom_zone_classes: dict[str, list[str]] = Field(default_factory=dict)
+    forbidden_zone_classes: dict[str, list[str]] = Field(default_factory=dict)
+    forbidden_zones: set[str] = Field(default_factory=set)
+    named_zones: set[str] = Field(default_factory=set)
     stationary_thresholds: dict[str, float] = Field(default_factory=dict)
     count_lines: dict[str, tuple[tuple[float, float], tuple[float, float]]] = Field(default_factory=dict)
+    count_line_directions: dict[str, Literal["in", "out"]] = Field(default_factory=dict)
+    wrong_way_lines: set[str] = Field(default_factory=set)
+    speed_calibration: SpeedCalibration | None = None
 
     @model_validator(mode="after")
     def validate_profile(self):
@@ -112,8 +126,15 @@ class ZoneProfile(BaseModel):
                     raise ValueError(f"Zone {direction}/{role} absente du profil.")
                 if points and len(points) < 3:
                     raise ValueError(f"Zone {direction}/{role} : au moins 3 sommets requis.")
+        unknown_forbidden_zones = (self.forbidden_zones | self.named_zones) - set(self.custom_zones)
+        if unknown_forbidden_zones:
+            raise ValueError(f"Zones interdites sans polygone : {', '.join(sorted(unknown_forbidden_zones))}.")
         if any(not name.strip() or len(points) != 2 for name, points in self.count_lines.items()):
             raise ValueError("Chaque ligne nommée doit avoir un nom et deux points.")
+        if set(self.count_line_directions) - set(self.count_lines):
+            raise ValueError("Le sens attendu référence une ligne absente du profil.")
+        if self.wrong_way_lines - set(self.count_lines):
+            raise ValueError("L’alerte de sens inverse référence une ligne absente du profil.")
         if any(not name.strip() or not math.isfinite(seconds) or seconds <= 0
                for name, seconds in self.stationary_thresholds.items()):
             raise ValueError("Le seuil d’immobilité doit être positif pour chaque zone.")
@@ -334,19 +355,38 @@ class Demo(ctk.CTk):
         self.crop_size = (300, 220)
         self.zones = {d: {"in": [], "out": []} for d in DIRECTIONS}
         self.custom_zones = {}
+        self.named_zone_names = set()
         self.custom_zone_class_filters = {}
+        self.forbidden_zone_classes = {}
+        self.forbidden_zone_names = set()
+        self.forbidden_zone_mode = ctk.BooleanVar(value=False)
         self.custom_zone_metrics = {}
         self.stationary_thresholds = {}
         self.stationary_alerts = {}
+        self.forbidden_zone_alerts = {}
         self.custom_zone_detectors = {}
         self.count_lines = {}
+        self.count_line_directions = {}
+        self.wrong_way_lines = set()
+        self.line_wrong_way_enabled = ctk.BooleanVar(value=False)
         self.line_counters = {}
+        self.line_wrong_way_alerts = {}
+        self.show_speed_labels = ctk.BooleanVar(value=False)
+        self.speed_calibration_mode = False
+        self.speed_calibration_points = []
+        self.speed_width_var = ctk.StringVar(value="3.5")
+        self.speed_length_var = ctk.StringVar(value="20")
+        self.speed_calibration = {}
+        self.speed_transform = None
+        self.speed_histories = {}
+        self.track_speeds = {}
         self.line_annotators = {}
         self.line_cards = {}
         self.zone_occupancy = {}
         self.zone_occupancy_history = {}
         self.drawing_line = ctk.BooleanVar(value=False)
         self.custom_zone_mode = ctk.BooleanVar(value=False)
+        self.named_zone_enabled = ctk.BooleanVar(value=False)
         self.custom_zone_name = ctk.StringVar(value="Zone 1")
         self.custom_zone_classes = ctk.StringVar(value="car,person,motorcycle")
         self.stationary_threshold_var = ctk.StringVar(value="6")
@@ -366,6 +406,8 @@ class Demo(ctk.CTk):
         self.display_every = max(1, int(os.environ.get("TRICOLOR_DISPLAY_EVERY", "1")))
         self.perf_history = deque(maxlen=60)
         self.data_dir = Path(os.environ.get("TRICOLOR_DATA_DIR", "/data"))
+        self.zone_data_dir = Path(os.environ.get("TRICOLOR_ZONE_DIR", "/data_zone"))
+        self.zone_data_dir.mkdir(parents=True, exist_ok=True)
         self.config_path = Path(os.environ.get("TRICOLOR_CONFIG", "/root/.config/tricolorai/control_config.json"))
         self.telegram_config_path = Path(
             os.environ.get("TRICOLOR_TELEGRAM_CONFIG", str(self.config_path.parent / "telegram.json"))
@@ -899,11 +941,12 @@ class Demo(ctk.CTk):
             pass
 
     def due_telegram_alerts(self) -> list[dict]:
-        """Retourne les arrêts à notifier, en appliquant le rappel de 20 secondes."""
-        active_ids = set(self.stationary_alerts)
-        for track_id in list(self.telegram_alert_state):
-            if track_id not in active_ids:
-                self.telegram_alert_state.pop(track_id, None)
+        """Retourne les incidents actifs arrivés à échéance de notification."""
+        active_events = [*self.stationary_alerts.values(), *self.forbidden_zone_alerts.values(), *self.line_wrong_way_alerts.values()]
+        active_keys = {event.get("event_key", f"stop:{event['track_id']}") for event in active_events}
+        for event_key in list(self.telegram_alert_state):
+            if event_key not in active_keys:
+                self.telegram_alert_state.pop(event_key, None)
         if not self.telegram_alerts_enabled.get():
             return []
         source = str(self.source or "")
@@ -919,10 +962,10 @@ class Demo(ctk.CTk):
             return []
         now = time.monotonic()
         return [
-            alert for track_id, alert in self.stationary_alerts.items()
+            alert for alert in active_events
             if (
-                not self.telegram_alert_state.get(track_id, {}).get("pending", False)
-                and now - self.telegram_alert_state.get(track_id, {}).get("last_enqueued", float("-inf")) >= self.telegram_reminder_interval()
+                not self.telegram_alert_state.get(alert.get("event_key", f"stop:{alert['track_id']}"), {}).get("pending", False)
+                and now - self.telegram_alert_state.get(alert.get("event_key", f"stop:{alert['track_id']}"), {}).get("last_enqueued", float("-inf")) >= self.telegram_reminder_interval()
             )
         ]
 
@@ -932,10 +975,12 @@ class Demo(ctk.CTk):
         token, chat_id = self.telegram_credentials()
         for alert in alerts:
             track_id = int(alert["track_id"])
-            previous_state = self.telegram_alert_state.get(track_id)
-            self.telegram_alert_state[track_id] = {"last_enqueued": now, "pending": True}
+            event_key = alert.get("event_key", f"stop:{track_id}")
+            previous_state = self.telegram_alert_state.get(event_key)
+            self.telegram_alert_state[event_key] = {"last_enqueued": now, "pending": True}
             payload = {
                 "alert": dict(alert),
+                "event_key": event_key,
                 "generation": self.telegram_generation,
                 "annotated_frame": annotated_frame.copy(),
                 "source_frame": source_frame.copy(),
@@ -951,9 +996,9 @@ class Demo(ctk.CTk):
                 self.telegram_queue.put_nowait(payload)
             except queue.Full:
                 if previous_state is None:
-                    self.telegram_alert_state.pop(track_id, None)
+                    self.telegram_alert_state.pop(event_key, None)
                 else:
-                    self.telegram_alert_state[track_id] = previous_state
+                    self.telegram_alert_state[event_key] = previous_state
                 self.set_telegram_status("File Telegram occupée : l’alerte sera réessayée.")
                 LOGGER.warning("File Telegram pleine ; rappel reporté.")
                 continue
@@ -973,10 +1018,11 @@ class Demo(ctk.CTk):
         if not token or not chat_id:
             self.set_telegram_status("Identifiants Telegram absents du volume persistant.")
             return
-        alerts = [dict(alert) for alert in self.last_stop_alerts.values()]
+        alerts = [dict(alert) for alert in self.last_stop_alerts.values()
+                  if alert.get("type", "VEHICULE IMMOBILE") == "VEHICULE IMMOBILE"]
         alerts = [
             alert for alert in alerts
-            if not self.telegram_alert_state.get(int(alert["track_id"]), {}).get("pending", False)
+            if not self.telegram_alert_state.get(alert.get("event_key", f"stop:{int(alert['track_id'])}"), {}).get("pending", False)
         ]
         if not alerts:
             self.set_telegram_status("L’alerte de cet arrêt est déjà en cours d’envoi.")
@@ -1008,7 +1054,13 @@ class Demo(ctk.CTk):
         crop_h, crop_w = crop.shape[:2]
         local_box = (x1 - left, y1 - top, x2 - left, y2 - top)
         cv2.rectangle(crop, local_box[:2], local_box[2:], (30, 30, 245), max(3, crop_w // 250), cv2.LINE_AA)
-        label = f"STOP {float(alert['seconds']):.1f} s"
+        label = (
+            f"STOP {float(alert['seconds']):.1f} s"
+            if alert.get("type", "VEHICULE IMMOBILE") == "VEHICULE IMMOBILE"
+            else f"{alert.get('line', 'Ligne')} - SENS INVERSE"
+            if alert.get("type") == "SENS INVERSE"
+            else f"{alert.get('zone', 'ZT')} - {float(alert['seconds']):.1f} s"
+        )
         scale = max(0.65, min(1.1, crop_w / 650.0))
         (text_w, text_h), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, scale, 2)
         center_x = max(0, min(crop_w - text_w - 14, (local_box[0] + local_box[2] - text_w) // 2))
@@ -1025,26 +1077,25 @@ class Demo(ctk.CTk):
             except queue.Empty:
                 continue
             try:
-                track_id = int(payload["alert"]["track_id"])
                 if (
                     payload["generation"] != self.telegram_generation
-                    or track_id not in self.telegram_alert_state
+                    or payload["event_key"] not in self.telegram_alert_state
                 ):
                     continue
                 self.send_stop_telegram(payload)
                 LOGGER.info(
-                    "Alerte STOP Telegram envoyée : caméra=%s, zone=%s, durée=%.1f s",
-                    payload["camera"], payload["alert"]["zone"], float(payload["alert"]["seconds"]),
+                    "Alerte Telegram envoyée : type=%s, caméra=%s, zone=%s, durée=%.1f s",
+                    payload["alert"].get("type", "VEHICULE IMMOBILE"), payload["camera"], payload["alert"]["zone"], float(payload["alert"]["seconds"]),
                 )
                 self.set_telegram_status(
-                    f"Alerte STOP envoyée · {payload['alert']['zone']} · "
+                    f"Alerte {payload['alert'].get('type', 'STOP')} envoyée · {payload['alert']['zone']} · "
                     + (f"rappel dans {payload['reminder_interval']} s si non dégagé." if payload["automatic"] else "envoi manuel.")
                 )
             except Exception as exc:
                 LOGGER.warning("Échec d’envoi d’une alerte Telegram (%s).", type(exc).__name__)
                 self.set_telegram_status("Échec d’envoi Telegram · nouvelle tentative au prochain rappel.")
             finally:
-                state = self.telegram_alert_state.get(int(payload["alert"]["track_id"]))
+                state = self.telegram_alert_state.get(payload["event_key"])
                 if state is not None:
                     state["pending"] = False
                 self.telegram_queue.task_done()
@@ -1054,16 +1105,21 @@ class Demo(ctk.CTk):
         crop = self.make_stop_crop(payload["source_frame"], alert)
         crop_bytes = self.encode_jpeg(crop)
         full_bytes = self.encode_jpeg(payload["annotated_frame"])
+        event_details = (
+            f"Sens inverse détecté sur la ligne {alert.get('line', '')}."
+            if alert.get("type") == "SENS INVERSE"
+            else f"{'Présence interdite' if alert.get('type') == 'ZONE INTERDITE' else 'Proximité interdite' if alert.get('type') == 'APPROCHE ZONE INTERDITE' else 'Immobilité'} : {float(alert['seconds']):.1f} s"
+        )
         caption = (
-            "🚨 VÉHICULE IMMOBILE\n"
+            f"🚨 {alert.get('type', 'VÉHICULE IMMOBILE')}\n"
             f"Caméra : {payload['camera']}\n"
             f"Lieu : {payload['location']}\n"
             f"Zone : {alert['zone']}\n"
             f"Classe : {alert['class']}\n"
-            f"Immobilité : {float(alert['seconds']):.1f} s\n"
+            f"{event_details}\n"
             f"Heure : {payload['timestamp']}\n"
             + (
-                f"Rappel automatique toutes les {payload['reminder_interval']} s tant que l’arrêt persiste."
+                f"Rappel automatique toutes les {payload['reminder_interval']} s tant que l’événement reste visible."
                 if payload["automatic"]
                 else "Alerte déclenchée manuellement."
             )
@@ -1125,8 +1181,17 @@ class Demo(ctk.CTk):
         """Retourne le profil choisi, ou une chaîne vide pour Sans zones."""
         if self.zone_choice.get() == NO_ZONES:
             return ""
-        path = self.data_dir / self.zone_choice.get()
+        path = self.zone_data_dir / self.zone_choice.get()
+        if not path.exists():
+            path = self.data_dir / self.zone_choice.get()
         return str(path) if path.exists() else None
+
+    def zone_profile_names(self):
+        names = set()
+        for directory in (self.zone_data_dir, self.data_dir):
+            if directory.exists():
+                names.update(path.name for path in directory.glob("*.json") if path.is_file())
+        return sorted(names, key=str.casefold)
 
     def select_video_source(self):
         """Charge immédiatement la vidéo choisie dans la liste des sources."""
@@ -1154,7 +1219,7 @@ class Demo(ctk.CTk):
             and os.environ.get("TRICOLOR_ROTATE", "").lower() == "clockwise"
         )
         expected = "zones_video2_horizontal.json" if rotated_video2 else f"zones_{stem}.json"
-        available = self.asset_names({".json"})
+        available = self.zone_profile_names()
         match = next((name for name in available if name.lower() == expected), None)
         if match:
             self.zone_choice.set(match)
@@ -1172,7 +1237,9 @@ class Demo(ctk.CTk):
             self.draw()
             self.status.set("Traitement sans zones activé.")
             return
-        path = self.data_dir / self.zone_choice.get()
+        path = self.zone_data_dir / self.zone_choice.get()
+        if not path.exists():
+            path = self.data_dir / self.zone_choice.get()
         if not path.exists():
             messagebox.showerror("Zones", "Le profil de zones sélectionné est introuvable.")
             return
@@ -1275,8 +1342,9 @@ class Demo(ctk.CTk):
         if not filename:
             return
         try:
-            destination = self.import_to_data(filename)
-            values = self.asset_names({".json"})
+            destination = self.zone_data_dir / Path(filename).name
+            shutil.copy2(filename, destination)
+            values = self.zone_profile_names() if hasattr(self, "zone_profile_names") else sorted(p.name for p in self.zone_data_dir.glob("*.json"))
             self.zone_menu.configure(values=values)
             self.zone_choice.set(destination.name)
             self.load_zones(destination)
@@ -1345,18 +1413,66 @@ class Demo(ctk.CTk):
         x, y = (event.x-ox)/scale, (event.y-oy)/scale
         h, w = self.frame.shape[:2]
         if 0 <= x < w and 0 <= y < h:
+            if self.speed_calibration_mode:
+                self.speed_calibration_points.append([round(x, 2), round(y, 2)])
+                if len(self.speed_calibration_points) == 4:
+                    self._finish_speed_calibration()
+                else:
+                    self.status.set(f"Calibration vitesse : point {len(self.speed_calibration_points)}/4. Cliquez les coins de la surface mesurée dans l’ordre horaire.")
+                    self.draw()
+                return
             if self.drawing_line.get():
                 self.draft.append([round(x, 2), round(y, 2)])
                 if len(self.draft) == 2:
-                    name = self.next_drawing_name("Ligne", self.count_lines)
+                    old_line_name = getattr(self, "_selected_line_original", None)
+                    requested_name = self.custom_zone_name.get().strip()
+                    name = (requested_name or old_line_name) if old_line_name else (
+                        self.next_line_name() if getattr(self, "modern_line_labels", False)
+                        else self.next_drawing_name("Ligne", self.count_lines)
+                    )
+                    if not name:
+                        name = self.next_drawing_name("Ligne", self.count_lines)
+                    if old_line_name and requested_name != old_line_name and requested_name in self.count_lines:
+                        self.draft = []
+                        self.status.set(f"Le nom « {requested_name} » existe déjà. Choisissez un nom libre.")
+                        self.draw()
+                        return
+                    if old_line_name and old_line_name != name:
+                        self.count_lines.pop(old_line_name, None)
+                        self.line_counters.pop(old_line_name, None)
+                        self.count_line_directions.pop(old_line_name, None)
+                        self.wrong_way_lines.discard(old_line_name)
+                        old_card = self.line_cards.pop(old_line_name, None)
+                        if old_card:
+                            old_card[0].destroy()
+                    wrong_way_enabled = self.line_wrong_way_enabled.get()
                     self.count_lines[name] = tuple(tuple(point) for point in self.draft)
+                    self.count_line_directions[name] = self.role.get()
+                    if wrong_way_enabled:
+                        self.wrong_way_lines.add(name)
+                    else:
+                        self.wrong_way_lines.discard(name)
                     self.line_counters[name] = sv.LineZone(
                         start=sv.Point(x=int(self.count_lines[name][0][0]), y=int(self.count_lines[name][0][1])),
                         end=sv.Point(x=int(self.count_lines[name][1][0]), y=int(self.count_lines[name][1][1])),
                     )
-                    self.status.set(f"Ligne de comptage créée : {name}")
-                    self.custom_zone_name.set(self.next_drawing_name("Ligne", self.count_lines))
+                    self.status.set(
+                        f"Ligne {name} créée · comptage IN/OUT actif · "
+                        + (f"alerte sens inverse activée (sens normal {self.role.get().upper()})." if wrong_way_enabled
+                           else "alerte sens inverse désactivée.")
+                    )
+                    self.line_wrong_way_enabled.set(False)
+                    self.custom_zone_name.set(
+                        self.next_line_name() if getattr(self, "modern_line_labels", False)
+                        else self.next_drawing_name("Ligne", self.count_lines)
+                    )
+                    self._selected_line_original = None
+                    self._selected_zone_original = None
+                    if getattr(self, "modern_line_labels", False):
+                        self._selected_trace_active = False
                     self.draft = []
+                    if hasattr(self, "_refresh_zone_selector"):
+                        self._refresh_zone_selector()
                     self.draw()
                     return
                 self.draw()
@@ -1364,11 +1480,57 @@ class Demo(ctk.CTk):
             self.draft.append([round(x, 2), round(y, 2)])
             self.draw()
 
+    def _finish_speed_calibration(self):
+        try:
+            width_m = float(self.speed_width_var.get())
+            length_m = float(self.speed_length_var.get())
+            if not math.isfinite(width_m) or not math.isfinite(length_m) or width_m <= 0 or length_m <= 0:
+                raise ValueError
+            source = np.asarray(self.speed_calibration_points, dtype=np.float32)
+            target = np.asarray([[0, 0], [width_m, 0], [width_m, length_m], [0, length_m]], dtype=np.float32)
+            transform = cv2.getPerspectiveTransform(source, target)
+            if not np.isfinite(transform).all():
+                raise ValueError
+            self.speed_calibration = {
+                "source_points": self.speed_calibration_points[:],
+                "width_m": width_m,
+                "length_m": length_m,
+            }
+            self.speed_transform = transform
+            self.speed_calibration_mode = False
+            self.speed_calibration_points = []
+            self.status.set(f"Vitesse calibrée sur {width_m:g} × {length_m:g} m. Les vitesses s’afficheront en km/h lorsque l’option est activée.")
+        except (TypeError, ValueError, cv2.error):
+            self.speed_calibration_points = []
+            self.speed_calibration_mode = False
+            self.status.set("Calibration invalide : saisissez des dimensions en mètres et recommencez les quatre points.")
+        self.draw()
+
+    def start_speed_calibration(self):
+        self.speed_calibration_points = []
+        self.speed_calibration_mode = True
+        self.status.set("Cliquez les 4 coins d’une surface plane mesurée sur la chaussée, dans l’ordre horaire (haut gauche, haut droit, bas droit, bas gauche).")
+        self.draw()
+
     def toggle_line_drawing(self):
         self.draft = []
         if self.drawing_line.get():
-            self.custom_zone_name.set(self.next_drawing_name("Ligne", self.count_lines))
-        self.status.set("Cliquez deux points pour placer la ligne de comptage." if self.drawing_line.get() else "Dessin de ligne terminé.")
+            if self.custom_zone_mode.get():
+                self.custom_zone_mode.set(False)
+            if self.forbidden_zone_mode.get():
+                self.forbidden_zone_mode.set(False)
+            if hasattr(self, "zone_class_title"):
+                self.zone_class_title.set("Classes ZN · suivies")
+            if hasattr(self, "named_zone_enabled"):
+                self.named_zone_enabled.set(False)
+            self.custom_zone_name.set(
+                self.next_line_name() if getattr(self, "modern_line_labels", False)
+                else self.next_drawing_name("Ligne", self.count_lines)
+            )
+        self.status.set(
+            f"Tracez la ligne · passages {self.role.get().upper()} = sens normal · sens opposé = alerte Telegram."
+            if self.drawing_line.get() else "Dessin de ligne terminé."
+        )
         self.draw()
 
     @staticmethod
@@ -1382,6 +1544,9 @@ class Demo(ctk.CTk):
 
     def handle_canvas_click(self, event):
         """Sélectionne un objet suivi, sinon conserve le dessin des zones."""
+        if self.speed_calibration_mode:
+            self.click(event)
+            return
         if not self.crop_click_enabled.get() or self.tracked_for_click is None:
             self.click(event)
             return
@@ -1407,8 +1572,17 @@ class Demo(ctk.CTk):
 
     def toggle_custom_zone_mode(self):
         if self.custom_zone_mode.get():
-            self.custom_zone_name.set(self.next_drawing_name("Zone", self.custom_zones))
-            self.status.set("Mode zone nommée : donnez un nom puis dessinez un polygone.")
+            if self.drawing_line.get():
+                self.drawing_line.set(False)
+            name = (
+                self.next_forbidden_zone_name()
+                if getattr(self, "modern_line_labels", False) and self.forbidden_zone_mode.get()
+                and not self.named_zone_enabled.get()
+                else self.next_zone_name() if hasattr(self, "next_zone_name")
+                else self.next_drawing_name("Zone", self.custom_zones)
+            )
+            self.custom_zone_name.set(name)
+            self.status.set("Dessinez un polygone, choisissez ses fonctions (nommée, interdite, ou les deux), puis cliquez Terminer.")
         else:
             self.status.set("Mode intersection : sélectionnez N, S, E ou O et in/out.")
 
@@ -1504,31 +1678,76 @@ class Demo(ctk.CTk):
         if len(self.draft) < 3:
             messagebox.showinfo("Polygone", "Tracer au moins trois sommets.")
             return
-        if self.custom_zone_mode.get():
+        is_modern_zone_editor = getattr(self, "modern_line_labels", False)
+        named_feature = self.named_zone_enabled.get() if is_modern_zone_editor else self.custom_zone_mode.get()
+        is_zone_polygon = self.custom_zone_mode.get() and (named_feature or self.forbidden_zone_mode.get())
+        if is_zone_polygon:
             name = self.custom_zone_name.get().strip()
             if not name:
-                messagebox.showinfo("Zone nommée", "Donnez un nom à la zone.")
+                messagebox.showinfo("Zone", "Donnez un nom à la zone.")
+                return
+            if name in self.custom_zones and name != getattr(self, "_selected_zone_original", None):
+                self.status.set(f"Le nom « {name} » existe déjà. Choisissez un nom libre.")
                 return
             self.custom_zones[name] = self.draft[:]
-            classes = {name for name, selected in self.zone_class_buttons.items() if selected.get()}
+            previous_name = getattr(self, "_selected_zone_original", None)
+            if previous_name and previous_name != name:
+                for collection in (self.custom_zone_class_filters, self.custom_zone_metrics, self.forbidden_zone_classes,
+                                   self.stationary_thresholds, self.custom_zone_detectors):
+                    collection.pop(previous_name, None)
+                self.named_zone_names.discard(previous_name)
+                self.forbidden_zone_names.discard(previous_name)
+                self.custom_zones.pop(previous_name, None)
+            named_classes = {class_name for class_name, selected in self.zone_class_buttons.items() if selected.get()}
             aliases = {"moto": "motorcycle", "motorbike": "motorcycle", "men": "person", "human": "person"}
-            self.custom_zone_class_filters[name] = {aliases.get(c, c) for c in classes} or set(VEHICLES) | {"person"}
-            self.custom_zone_metrics.setdefault(name, ZoneMetrics(direction="N"))
+            if self.forbidden_zone_mode.get():
+                prohibited_classes = {
+                    aliases.get(class_name, class_name)
+                    for class_name, selected in getattr(self, "forbidden_class_buttons", self.zone_class_buttons).items()
+                    if selected.get()
+                }
+                self.forbidden_zone_classes[name] = prohibited_classes
+                self.forbidden_zone_names.add(name)
+            else:
+                self.forbidden_zone_classes.pop(name, None)
+                self.forbidden_zone_names.discard(name)
+            if named_feature:
+                normalized_classes = {aliases.get(class_name, class_name) for class_name in named_classes}
+                self.custom_zone_class_filters[name] = normalized_classes or set(VEHICLES) | {"person"}
+                self.named_zone_names.add(name)
+                self.custom_zone_metrics.setdefault(name, ZoneMetrics(direction="N"))
+            else:
+                self.custom_zone_class_filters.pop(name, None)
+                self.custom_zone_metrics.pop(name, None)
+                self.named_zone_names.discard(name)
             try:
                 threshold = float(self.stationary_threshold_var.get())
                 if not math.isfinite(threshold) or threshold <= 0:
                     raise ValueError("Le seuil doit être supérieur à zéro.")
-                self.stationary_thresholds[name] = threshold
+                if named_feature or self.forbidden_zone_mode.get():
+                    self.stationary_thresholds[name] = threshold
             except ValueError as exc:
                 self.custom_zones.pop(name, None)
                 self.custom_zone_class_filters.pop(name, None)
-                self.status.set(f"Seuil d’immobilité invalide : {exc}")
+                self.custom_zone_metrics.pop(name, None)
+                self.named_zone_names.discard(name)
+                self.forbidden_zone_names.discard(name)
+                self.forbidden_zone_classes.pop(name, None)
+                self.status.set(f"Délai de suivi/alerte invalide : {exc}")
                 self.draft = []
                 self.draw()
                 return
+            if self.forbidden_zone_mode.get():
+                for class_name in self.class_selection:
+                    self.class_selection[class_name].set(True)
             self.zones_enabled = True
-            self.status.set(f"Zone nommée enregistrée : {name}")
-            self.custom_zone_name.set(self.next_drawing_name("Zone", self.custom_zones))
+            features = []
+            if named_feature:
+                features.append("Zone nommée · suivi d’arrêt")
+            if self.forbidden_zone_mode.get():
+                features.append("Zone interdite · alerte de présence")
+            self.status.set(f"Zone {name} enregistrée : {', '.join(features)}.")
+            self.custom_zone_name.set(self.next_zone_name() if named_feature else self.next_forbidden_zone_name())
         else:
             self.zones[self.direction.get()][self.role.get()] = self.draft[:]
         self.draft = []
@@ -1544,6 +1763,8 @@ class Demo(ctk.CTk):
             self.custom_zones.pop(self.custom_zone_name.get().strip(), None)
             self.custom_zone_class_filters.pop(self.custom_zone_name.get().strip(), None)
             self.custom_zone_metrics.pop(self.custom_zone_name.get().strip(), None)
+            self.forbidden_zone_classes.pop(self.custom_zone_name.get().strip(), None)
+            self.forbidden_zone_names.discard(self.custom_zone_name.get().strip())
         else:
             self.zones[self.direction.get()][self.role.get()] = []
         self.draft = []
@@ -1552,27 +1773,29 @@ class Demo(ctk.CTk):
 
     def save(self):
         if self.frame is None: return
-        default_name = f"zones_{Path(str(self.source)).stem}.json" if self.source else "zones.json"
+        default_name = getattr(self, "_preferred_zone_save_name", None) or (
+            f"zones_{Path(str(self.source)).stem}.json" if self.source else "zones.json"
+        )
         path = filedialog.asksaveasfilename(
-            initialdir=str(self.data_dir),
+            initialdir=str(self.zone_data_dir),
             initialfile=default_name,
             defaultextension=".json",
             filetypes=[("Profil de zones JSON", "*.json")],
         )
         if path:
             h,w = self.frame.shape[:2]
-            Path(path).write_text(json.dumps({"size":[w,h],"zones":self.zones,"custom_zones":self.custom_zones,"custom_zone_classes":{k: sorted(v) for k,v in self.custom_zone_class_filters.items()},"stationary_thresholds":self.stationary_thresholds,"count_lines":self.count_lines}, indent=2), encoding="utf-8")
-            values = self.asset_names({".json"})
+            Path(path).write_text(json.dumps({"size":[w,h],"zones":self.zones,"custom_zones":self.custom_zones,"named_zones":sorted(self.named_zone_names),"custom_zone_classes":{k: sorted(v) for k,v in self.custom_zone_class_filters.items()},"forbidden_zone_classes":{k: sorted(v) for k,v in self.forbidden_zone_classes.items()},"forbidden_zones":sorted(self.forbidden_zone_names),"stationary_thresholds":self.stationary_thresholds,"count_lines":self.count_lines,"count_line_directions":self.count_line_directions,"wrong_way_lines":sorted(self.wrong_way_lines),"speed_calibration":self.speed_calibration or None}, indent=2), encoding="utf-8")
+            values = self.zone_profile_names()
             self.zone_menu.configure(values=values)
             self.zone_choice.set(Path(path).name)
             self.status.set(f"Zones sauvegardées dans le volume persistant : {Path(path).name}")
 
     def load(self):
-        path = filedialog.askopenfilename(initialdir="/host", filetypes=[("JSON", "*.json")])
+        path = filedialog.askopenfilename(initialdir=str(self.zone_data_dir), title="Charger un profil depuis /data_zone", filetypes=[("Profils JSON", "*.json")])
         if not path: return
         try:
-            destination = self.import_to_data(path)
-            self.zone_menu.configure(values=self.asset_names({".json"}))
+            destination = Path(path)
+            self.zone_menu.configure(values=self.zone_profile_names())
             self.zone_choice.set(destination.name)
             self.load_zones(destination)
         except OSError as exc:
@@ -1580,7 +1803,10 @@ class Demo(ctk.CTk):
 
     def load_zones(self, path):
         try:
-            profile = ZoneProfile.model_validate_json(Path(path).read_text(encoding="utf-8"))
+            profile_text = Path(path).read_text(encoding="utf-8")
+            raw_profile = json.loads(profile_text)
+            has_named_zone_metadata = "named_zones" in raw_profile
+            profile = ZoneProfile.model_validate(raw_profile)
             data = profile.model_dump()
             source_w, source_h = profile.size
             target_w = target_h = None
@@ -1605,12 +1831,49 @@ class Demo(ctk.CTk):
                     name: [[round(float(x) * sx, 2), round(float(y) * sy, 2)] for x, y in points]
                     for name, points in data.get("count_lines", {}).items()
                 }
+                saved_calibration = data.get("speed_calibration") or {}
+                if len(saved_calibration.get("source_points", [])) == 4:
+                    saved_calibration["source_points"] = [
+                        [round(float(x) * sx, 2), round(float(y) * sy, 2)]
+                        for x, y in saved_calibration["source_points"]
+                    ]
+                    data["speed_calibration"] = saved_calibration
             self.zones = data["zones"]
             self.custom_zones = {str(name): points for name, points in data.get("custom_zones", {}).items()}
+            self.forbidden_zone_classes = {str(name): set(values) for name, values in data.get("forbidden_zone_classes", {}).items()}
+            self.forbidden_zone_names = set(data.get("forbidden_zones", self.forbidden_zone_classes.keys()))
+            if has_named_zone_metadata:
+                self.named_zone_names = set(data.get("named_zones", []))
+            else:
+                # Anciens profils : une zone était nommée par défaut, sauf
+                # celles explicitement marquées interdites.
+                self.named_zone_names = set(self.custom_zones) - self.forbidden_zone_names
+            if self.forbidden_zone_names:
+                # Une zone interdite doit pouvoir voir les classes permises
+                # comme les classes exclues, même si le filtre global était
+                # précédemment réglé sur un sous-ensemble.
+                for class_name in set(self.class_selection) | set(DETECTABLE_CLASSES):
+                    if class_name in self.class_selection:
+                        self.class_selection[class_name].set(True)
             self.stationary_thresholds = {str(name): float(value) for name, value in data.get("stationary_thresholds", {}).items()}
             for name in self.custom_zones:
                 self.stationary_thresholds.setdefault(name, 6.0)
             self.count_lines = {str(name): tuple(tuple(point) for point in points) for name, points in data.get("count_lines", {}).items()}
+            self.count_line_directions = {
+                name: data.get("count_line_directions", {}).get(name, "in")
+                for name in self.count_lines
+            }
+            self.wrong_way_lines = set(data.get("wrong_way_lines", [])) & set(self.count_lines)
+            calibration = data.get("speed_calibration") or {}
+            self.speed_calibration = calibration if isinstance(calibration, dict) else {}
+            self.speed_transform = None
+            if len(self.speed_calibration.get("source_points", [])) == 4:
+                source_points = np.asarray(self.speed_calibration["source_points"], dtype=np.float32)
+                width_m = float(self.speed_calibration.get("width_m", 0))
+                length_m = float(self.speed_calibration.get("length_m", 0))
+                if width_m > 0 and length_m > 0:
+                    target_points = np.asarray([[0, 0], [width_m, 0], [width_m, length_m], [0, length_m]], dtype=np.float32)
+                    self.speed_transform = cv2.getPerspectiveTransform(source_points, target_points)
             self.line_counters = {
                 name: sv.LineZone(
                     start=sv.Point(x=int(points[0][0]), y=int(points[0][1])),
@@ -1619,7 +1882,7 @@ class Demo(ctk.CTk):
                 for name, points in self.count_lines.items()
             }
             self.custom_zone_class_filters = {str(name): set(values) for name, values in data.get("custom_zone_classes", {}).items()}
-            self.custom_zone_metrics = {name: ZoneMetrics(direction="N") for name in self.custom_zones}
+            self.custom_zone_metrics = {name: ZoneMetrics(direction="N") for name in self.named_zone_names}
             self.zones_enabled = True
             self.draft = []
             self.reset()
@@ -1630,6 +1893,10 @@ class Demo(ctk.CTk):
     def reset(self):
         self.tracks = {}
         self.stationary_alerts = {}
+        self.forbidden_zone_alerts = {}
+        self.line_wrong_way_alerts = {}
+        self.speed_histories = {}
+        self.track_speeds = {}
         self.telegram_alert_state = {}
         self.telegram_generation += 1
         self.last_stop_source_frame = None
@@ -1892,9 +2159,10 @@ class Demo(ctk.CTk):
             for metrics in self.custom_zone_metrics.values():
                 metrics.vehicle_count = 0
             waits = {d: [] for d in DIRECTIONS}
-            custom_waits = {name: [] for name in self.custom_zones}
+            custom_waits = {name: [] for name in self.named_zone_names}
             previous_stationary_ids = set(self.stationary_alerts)
             self.stationary_alerts = {}
+            self.forbidden_zone_alerts = {}
             annotation_indices = {d: [] for d in DIRECTIONS}
             unknown_indices = []
             empty_zone_mask = np.zeros(len(tracked), dtype=bool)
@@ -1915,6 +2183,8 @@ class Demo(ctk.CTk):
             }
             self.zone_occupancy = {}
             for name, detector in self.custom_zone_detectors.items():
+                if name not in self.named_zone_names:
+                    continue
                 allowed = self.custom_zone_class_filters.get(name, set(VEHICLES) | {"person"})
                 class_ids = {
                     class_id for class_id, class_name in predictions.names.items()
@@ -1927,15 +2197,70 @@ class Demo(ctk.CTk):
                 self.zone_occupancy[name] = ratio
                 history = self.zone_occupancy_history.setdefault(name, deque(maxlen=1800))
                 history.append((now, self.custom_zone_metrics[name].vehicle_count, ratio))
+            visible_track_ids = (
+                {int(track_id) for track_id in tracked.tracker_id if int(track_id) >= 0}
+                if tracked.tracker_id is not None else set()
+            )
+            for event_key, alert in list(self.line_wrong_way_alerts.items()):
+                track_id = int(alert["track_id"])
+                if track_id in visible_track_ids:
+                    alert["last_seen"] = now
+                    alert["seconds"] = max(0.0, now - alert["started"])
+                    matching = np.flatnonzero(tracked.tracker_id == track_id)
+                    if len(matching):
+                        alert["box"] = tracked.xyxy[int(matching[0])].tolist()
+                elif now - float(alert.get("last_seen", now)) > 2.0:
+                    self.line_wrong_way_alerts.pop(event_key, None)
             for name, counter in self.line_counters.items():
-                counter.trigger(tracked)
+                crossed_in, crossed_out = counter.trigger(tracked)
+                if name not in self.wrong_way_lines:
+                    continue
+                expected_direction = self.count_line_directions.get(name, "in")
+                wrong_way_mask = crossed_out if expected_direction == "in" else crossed_in
+                for detection_index in np.flatnonzero(wrong_way_mask):
+                    if tracked.tracker_id is None or tracked.class_id is None:
+                        continue
+                    track_id = int(tracked.tracker_id[detection_index])
+                    if track_id < 0:
+                        continue
+                    class_name = str(predictions.names[int(tracked.class_id[detection_index])]).lower().strip()
+                    class_name = {"camion": "truck", "motorbike": "motorcycle", "moto": "motorcycle", "men": "person"}.get(class_name, class_name)
+                    event_key = f"wrong-way:{name}:{track_id}"
+                    self.line_wrong_way_alerts[event_key] = {
+                        "event_key": event_key,
+                        "track_id": track_id,
+                        "class": class_name,
+                        "seconds": 0.0,
+                        "box": tracked.xyxy[detection_index].tolist(),
+                        "zone": name,
+                        "line": name,
+                        "type": "SENS INVERSE",
+                        "started": now,
+                        "last_seen": now,
+                    }
             if tracked.tracker_id is not None:
                 for i, identifier in enumerate(tracked.tracker_id):
                     tid = int(identifier)
                     if tid < 0: continue
                     x1,y1,x2,y2 = tracked.xyxy[i]
                     center = ((float(x1)+float(x2))/2,(float(y1)+float(y2))/2)
-                    state = self.tracks.setdefault(tid, {"origin":None,"center":None,"last":None,"still":0.0,"wait":0.0,"outs":set(),"entry_time":None,"counted_crossing":False,"custom_entries":{},"custom_stationary":{}})
+                    foot = np.asarray([[[center[0], float(y2)]]], dtype=np.float32)
+                    if self.speed_transform is not None:
+                        measured = cv2.perspectiveTransform(foot, self.speed_transform)[0, 0]
+                    else:
+                        measured = foot[0, 0]
+                    speed_history = self.speed_histories.setdefault(tid, deque(maxlen=max(12, int(self.fps * 1.2))))
+                    speed_history.append((now, float(measured[0]), float(measured[1])))
+                    if len(speed_history) >= 2 and speed_history[-1][0] - speed_history[0][0] >= 0.5:
+                        elapsed = speed_history[-1][0] - speed_history[0][0]
+                        distance = math.dist(speed_history[0][1:], speed_history[-1][1:])
+                        speed_value = distance / elapsed
+                        if self.speed_transform is not None:
+                            speed_value *= 3.6
+                            self.track_speeds[tid] = (speed_value, "km/h")
+                        else:
+                            self.track_speeds[tid] = (speed_value, "px/s")
+                    state = self.tracks.setdefault(tid, {"origin":None,"center":None,"last":None,"still":0.0,"wait":0.0,"outs":set(),"entry_time":None,"counted_crossing":False,"custom_entries":{},"custom_stationary":{},"forbidden_entries":{}})
                     here_in = [d for d in DIRECTIONS if zone_masks[d]["in"][i]]
                     here_out = [d for d in DIRECTIONS if zone_masks[d]["out"][i]]
                     if state["origin"] is None and here_in:
@@ -1963,8 +2288,13 @@ class Demo(ctk.CTk):
                         self.zone_metrics[d].vehicle_count += 1
                         waits[d].append(state["wait"])
                     raw_class = str(predictions.names[int(tracked.class_id[i])]).lower() if tracked.class_id is not None else ""
+                    raw_class = {"moto": "motorcycle", "motorbike": "motorcycle", "bike": "motorcycle",
+                                 "men": "person", "human": "person", "camion": "truck"}.get(raw_class, raw_class)
                     custom_candidates = []
                     for name, mask in custom_masks.items():
+                        if name not in self.named_zone_names:
+                            state["custom_entries"].pop(name, None)
+                            continue
                         allowed = self.custom_zone_class_filters.get(name, set(VEHICLES) | {"person"})
                         if mask[i] and raw_class in allowed:
                             custom_candidates.append(name)
@@ -1975,6 +2305,34 @@ class Demo(ctk.CTk):
                             self.custom_zone_metrics[name].max_dwell_seconds = max(self.custom_zone_metrics[name].max_dwell_seconds, dwell)
                         elif not mask[i]:
                             state["custom_entries"].pop(name, None)
+
+                    # Une zone interdite alerte lorsqu’une classe exclue y reste
+                    # au-delà du délai défini pour cette zone.
+                    forbidden_entries = state.setdefault("forbidden_entries", {})
+                    for name, forbidden_classes in self.forbidden_zone_classes.items():
+                        zone_points = self.custom_zones.get(name, [])
+                        inside = bool(custom_masks.get(name, empty_zone_mask)[i])
+                        near = inside
+                        if not inside and len(zone_points) >= 3:
+                            contour = np.asarray(zone_points, dtype=np.float32).reshape((-1, 1, 2))
+                            signed_distance = cv2.pointPolygonTest(contour, center, True)
+                            box = tracked.xyxy[i]
+                            proximity_px = max(16.0, math.hypot(float(box[2] - box[0]), float(box[3] - box[1])) * 0.18)
+                            near = signed_distance >= -proximity_px
+                        is_violation = near and raw_class in forbidden_classes
+                        if is_violation:
+                            entered_at = forbidden_entries.setdefault(name, now)
+                            elapsed_in_zone = max(0.0, now - entered_at)
+                            if elapsed_in_zone >= self.stationary_threshold(name):
+                                event_key = f"forbidden:{name}:{tid}"
+                                self.forbidden_zone_alerts[event_key] = {
+                                    "event_key": event_key, "track_id": tid, "class": raw_class,
+                                    "seconds": elapsed_in_zone, "box": tracked.xyxy[i].tolist(),
+                                    "zone": name,
+                                    "type": "ZONE INTERDITE" if inside else "APPROCHE ZONE INTERDITE",
+                                }
+                        else:
+                            forbidden_entries.pop(name, None)
 
                     # Une zone nommée est prioritaire. À défaut, les quatre zones
                     # directionnelles d'entrée servent aussi à détecter un arrêt.
@@ -2012,11 +2370,13 @@ class Demo(ctk.CTk):
                                     raw_class, stop_zone, float(stationary["elapsed"]),
                                 )
                             self.stationary_alerts[tid] = {
+                                "event_key": f"stop:{tid}",
                                 "track_id": tid,
                                 "class": raw_class,
                                 "seconds": stationary["elapsed"],
                                 "box": tracked.xyxy[i].tolist(),
                                 "zone": stop_zone,
+                                "type": "VEHICULE IMMOBILE",
                             }
                             self.selected_track_id = tid
                     if state["origin"] in DIRECTIONS:
@@ -2028,7 +2388,7 @@ class Demo(ctk.CTk):
                 self.last_stop_annotated_frame = None
                 self.last_stop_alerts = {}
             manual_capture_due = (
-                bool(self.stationary_alerts)
+                bool(self.stationary_alerts or self.forbidden_zone_alerts or self.line_wrong_way_alerts)
                 and time.monotonic() - self.last_stop_capture_monotonic >= 1.0
             )
             telegram_due = self.due_telegram_alerts()
@@ -2044,7 +2404,18 @@ class Demo(ctk.CTk):
                     image = self.trace_annotator.annotate(scene=image, detections=tracked)
                 if annotation_mode == "Triangles":
                     if not self.zones_enabled:
-                        image = self.triangle_annotator.annotate(scene=image, detections=tracked)
+                        if getattr(self, "per_class_no_zone_annotations", False):
+                            class_names = tracked.data.get("class_name")
+                            if class_names is None and tracked.class_id is not None:
+                                class_names = [predictions.names[int(class_id)] for class_id in tracked.class_id]
+                            class_names = list(class_names) if class_names is not None else []
+                            for class_name, annotator in self.no_zone_class_triangle_annotators.items():
+                                indices = [i for i, raw_name in enumerate(class_names)
+                                           if str(raw_name).lower().strip() == class_name]
+                                if indices:
+                                    image = annotator.annotate(scene=image, detections=tracked[np.asarray(indices, dtype=int)])
+                        else:
+                            image = self.triangle_annotator.annotate(scene=image, detections=tracked)
                     else:
                         # En mode zoné, les triangles gardent leur couleur par classe.
                         class_names = tracked.data.get("class_name")
@@ -2071,9 +2442,20 @@ class Demo(ctk.CTk):
                                 )
                 elif annotation_mode in self.box_annotators:
                     if not self.zones_enabled:
-                        image = self.no_zone_box_annotators[annotation_mode].annotate(
-                            scene=image, detections=tracked
-                        )
+                        if getattr(self, "per_class_no_zone_annotations", False):
+                            class_names = tracked.data.get("class_name")
+                            if class_names is None and tracked.class_id is not None:
+                                class_names = [predictions.names[int(class_id)] for class_id in tracked.class_id]
+                            class_names = list(class_names) if class_names is not None else []
+                            for name, annotator in self.no_zone_class_box_annotators[annotation_mode].items():
+                                indices = [i for i, raw_name in enumerate(class_names)
+                                           if str(raw_name).lower().strip() == name]
+                                if indices:
+                                    image = annotator.annotate(scene=image, detections=tracked[np.asarray(indices, dtype=int)])
+                        else:
+                            image = self.no_zone_box_annotators[annotation_mode].annotate(
+                                scene=image, detections=tracked
+                            )
                     else:
                         class_names = tracked.data.get("class_name")
                         if class_names is None and tracked.class_id is not None:
@@ -2093,9 +2475,20 @@ class Demo(ctk.CTk):
                     image = self.heat_map_annotator.annotate(scene=image, detections=tracked)
                 else:
                     if not self.zones_enabled:
-                        image = self.unknown_corner_annotator.annotate(
-                            scene=image, detections=tracked
-                        )
+                        if getattr(self, "per_class_no_zone_annotations", False):
+                            class_names = tracked.data.get("class_name")
+                            if class_names is None and tracked.class_id is not None:
+                                class_names = [predictions.names[int(class_id)] for class_id in tracked.class_id]
+                            class_names = list(class_names) if class_names is not None else []
+                            for name, annotator in self.no_zone_class_corner_annotators.items():
+                                indices = [i for i, raw_name in enumerate(class_names)
+                                           if str(raw_name).lower().strip() == name]
+                                if indices:
+                                    image = annotator.annotate(scene=image, detections=tracked[np.asarray(indices, dtype=int)])
+                        else:
+                            image = self.unknown_corner_annotator.annotate(
+                                scene=image, detections=tracked
+                            )
                     else:
                         for direction in DIRECTIONS:
                             indices = annotation_indices[direction]
@@ -2133,37 +2526,62 @@ class Demo(ctk.CTk):
                         "motorbike": "moto",
                         "bike": "moto",
                     }.get(class_name, class_name)
+                    if (
+                        self.show_speed_labels.get()
+                        and class_name in VEHICLES
+                        and self.speed_transform is not None
+                        and tracked.tracker_id is not None
+                    ):
+                        speed = self.track_speeds.get(int(tracked.tracker_id[detection_index]))
+                        if speed is not None and speed[1] == "km/h":
+                            display_name = f"{display_name} {speed[0]:.1f} {speed[1]}"
                     detection_labels.append(display_name)
 
-                if not self.zones_enabled:
-                    indices = [index for index, label in enumerate(detection_labels) if label]
-                    if indices:
-                        image = self.no_zone_label_annotator.annotate(
-                            scene=image,
-                            detections=tracked[np.asarray(indices, dtype=int)],
-                            labels=[detection_labels[index] for index in indices],
-                        )
-                else:
-                    for class_name, annotator in self.label_annotators.items():
-                        indices = [
-                            index for index, raw_name in enumerate(class_names)
-                            if str(raw_name).lower().strip() == class_name
-                        ]
-                        if indices:
-                            image = annotator.annotate(
-                                scene=image,
-                                detections=tracked[np.asarray(indices, dtype=int)],
-                                labels=[detection_labels[index] for index in indices],
-                            )
+                if getattr(self, "show_detection_labels", None) is None or self.show_detection_labels.get():
+                    if not self.zones_enabled:
+                        if getattr(self, "per_class_no_zone_annotations", False):
+                            for class_name, annotator in self.label_annotators.items():
+                                indices = [i for i, raw_name in enumerate(class_names)
+                                           if str(raw_name).lower().strip() == class_name and detection_labels[i]]
+                                if indices:
+                                    image = annotator.annotate(scene=image,
+                                        detections=tracked[np.asarray(indices, dtype=int)],
+                                        labels=[detection_labels[index] for index in indices])
+                        else:
+                            indices = [index for index, label in enumerate(detection_labels) if label]
+                            if indices:
+                                image = self.no_zone_label_annotator.annotate(
+                                    scene=image,
+                                    detections=tracked[np.asarray(indices, dtype=int)],
+                                    labels=[detection_labels[index] for index in indices],
+                                )
+                    else:
+                        for class_name, annotator in self.label_annotators.items():
+                            indices = [
+                                index for index, raw_name in enumerate(class_names)
+                                if str(raw_name).lower().strip() == class_name
+                            ]
+                            if indices:
+                                image = annotator.annotate(
+                                    scene=image,
+                                    detections=tracked[np.asarray(indices, dtype=int)],
+                                    labels=[detection_labels[index] for index in indices],
+                                )
 
                 # Un arrêt confirmé dans une zone reçoit un cadre rouge et une
                 # étiquette dédiée, distincte du crop de surveillance existant.
                 red = (30, 30, 245)
                 red_thickness = max(3, round(image.shape[1] / 500))
-                for alert in self.stationary_alerts.values():
+                for alert in [*self.stationary_alerts.values(), *self.forbidden_zone_alerts.values(), *self.line_wrong_way_alerts.values()]:
                     x1, y1, x2, y2 = map(int, alert["box"])
                     cv2.rectangle(image, (x1, y1), (x2, y2), red, red_thickness, cv2.LINE_AA)
-                    message = f"STOP {alert['seconds']:.1f} s"
+                    message = (
+                        f"STOP {alert['seconds']:.1f} s"
+                        if alert.get("type") == "VEHICULE IMMOBILE"
+                        else f"{alert.get('line', 'Ligne')} - SENS INVERSE"
+                        if alert.get("type") == "SENS INVERSE"
+                        else f"{alert.get('zone', 'ZT')} - {alert['seconds']:.1f} s"
+                    )
                     font_scale = max(0.58, min(0.95, image.shape[1] / 1900.0))
                     text_size, baseline = cv2.getTextSize(
                         message, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 2
@@ -2311,7 +2729,13 @@ class Demo(ctk.CTk):
             _, values = self.line_cards[name]
             incoming = " · ".join(f"{key} {value}" for key, value in metrics.incoming.items()) or "aucun"
             outgoing = " · ".join(f"{key} {value}" for key, value in metrics.outgoing.items()) or "aucun"
-            values.configure(text=f"Entrants : {incoming}\nSortants : {outgoing}")
+            expected = self.count_line_directions.get(name, "in")
+            normal, reverse = (incoming, outgoing) if expected == "in" else (outgoing, incoming)
+            violations = sum(1 for alert in self.line_wrong_way_alerts.values() if alert.get("line") == name)
+            alert_status = f"Sens inverse actif · {violations} alerte(s)" if name in self.wrong_way_lines else "Sens inverse désactivé"
+            values.configure(
+                text=f"Sens normal ({expected.upper()}) : {normal}\nSens opposé : {reverse}\n{alert_status}"
+            )
 
     def class_counts(self, counts):
         names = getattr(self.model, "names", {}) if self.model is not None else {}
@@ -2419,8 +2843,25 @@ class Demo(ctk.CTk):
         self.canvas.create_image(ox,oy,anchor="nw",image=self.photo)
         if self.draft:
             pixels = [(x*scale+ox,y*scale+oy) for x,y in self.draft]
-            for x,y in pixels: self.canvas.create_oval(x-4,y-4,x+4,y+4,fill=COLORS[self.direction.get()],outline="white")
-            if len(pixels) > 1: self.canvas.create_line(*[v for point in pixels for v in point],fill=COLORS[self.direction.get()],width=3)
+            draft_color = self._accent_hex() if hasattr(self, "_accent_hex") else COLORS[self.direction.get()]
+            for x,y in pixels: self.canvas.create_oval(x-4,y-4,x+4,y+4,fill=draft_color,outline="white")
+            if len(pixels) > 1: self.canvas.create_line(*[v for point in pixels for v in point],fill=draft_color,width=3)
+            if self.custom_zone_mode.get() and pixels:
+                # Affiche le nom automatique dès le premier sommet, comme
+                # L1/L2 pour les lignes, afin d'identifier le polygone en cours.
+                label = self.custom_zone_name.get().strip() or self.next_drawing_name("Zone", self.custom_zones)
+                first_x, first_y = pixels[0]
+                self.canvas.create_text(
+                    first_x + 8, first_y - 12, anchor="sw", text=label,
+                    fill=draft_color, font=("Segoe UI", 11, "bold"),
+                )
+        if self.speed_calibration_points:
+            speed_pixels = [(x * scale + ox, y * scale + oy) for x, y in self.speed_calibration_points]
+            for index, (x, y) in enumerate(speed_pixels, 1):
+                self.canvas.create_oval(x - 6, y - 6, x + 6, y + 6, fill="#ff1f2d", outline="white", width=2)
+                self.canvas.create_text(x + 9, y - 10, anchor="sw", text=str(index), fill="white", font=("Segoe UI", 10, "bold"))
+            if len(speed_pixels) > 1:
+                self.canvas.create_line(*[coordinate for point in speed_pixels for coordinate in point], fill="#ff1f2d", width=2)
 
     def render_zones(self, image):
         for name, points in self.custom_zones.items():
@@ -2435,7 +2876,8 @@ class Demo(ctk.CTk):
             cv2.line(image, tuple(start), tuple(end), (255, 255, 255), 3, cv2.LINE_AA)
             counter = self.line_counters.get(name)
             if counter:
-                cv2.putText(image, f"{name} · entrants {counter.in_count} · sortants {counter.out_count}",
+                expected = self.count_line_directions.get(name, "in").upper()
+                cv2.putText(image, f"{name} {expected} | IN {counter.in_count} | OUT {counter.out_count}",
                             tuple(start), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2, cv2.LINE_AA)
         for d in DIRECTIONS:
             for role in ("in","out"):
@@ -2461,5 +2903,4 @@ class Demo(ctk.CTk):
 if __name__ == "__main__":
     ctk.set_appearance_mode("dark")
     Demo().mainloop()
-
 

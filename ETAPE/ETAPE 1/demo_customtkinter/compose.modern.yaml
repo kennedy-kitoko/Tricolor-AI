@@ -1,0 +1,54 @@
+services:
+  tricolorai-modern:
+    image: tricolorai:professional
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: TRICOLORAI_MODERN
+    restart: unless-stopped
+    command: ["bash", "/usr/local/bin/start_tk_vnc_modern.sh"]
+    ports:
+      - "127.0.0.1:6081:6080"
+      - "127.0.0.1:6082:8000"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      DISPLAY: :100
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
+      TRICOLOR_DATA_DIR: /data
+      TRICOLOR_ZONE_DIR: /data_zone
+      TRICOLOR_MODEL: /data/traffic-P1.engine
+      TRICOLOR_VIDEO: /data/boulevard.mp4
+      TRICOLOR_CAMERA_URL: http://host.docker.internal:8090/camera.mjpg
+      TRICOLOR_ZONES: /data_zone/zones_boulevard.json
+      TRICOLOR_DISPLAY_EVERY: "2"
+      TRICOLOR_ROTATE: ""
+      TRICOLOR_CONFIG: /root/.config/tricolorai/control_config.json
+      TRICOLOR_TELEGRAM_CONFIG: /root/.config/tricolorai/telegram.json
+      TRICOLOR_AUTOSTART: "0"
+      TRICOLOR_EXPORT_DIR: /exports
+    volumes:
+      - tricolorai-data:/data
+      - tricolorai-zones:/data_zone
+      - tricolorai-config:/root/.config
+      - "$USERPROFILE/Downloads/TricolorAI:/exports"
+      - "$USERPROFILE/Videos:/host/Videos:ro"
+      - "$USERPROFILE/Downloads:/host/Downloads:ro"
+      - "$USERPROFILE/Pictures:/host/Pictures:ro"
+      - "$USERPROFILE/Desktop:/host/Desktop:ro"
+      - ./app_modern.py:/app/app_modern.py:ro
+      - ./app.py:/app/app.py:ro
+      - ./recordings_server.py:/app/recordings_server.py:ro
+      - ./start_tk_vnc_modern.sh:/usr/local/bin/start_tk_vnc_modern.sh:ro
+
+volumes:
+  tricolorai-data:
+    external: true
+  tricolorai-config:
+    external: true
+  tricolorai-zones:
