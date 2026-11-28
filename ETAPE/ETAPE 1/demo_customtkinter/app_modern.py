@@ -63,6 +63,7 @@ class ModernDemo(Demo):
         self._last_loaded_profile = None
         self._video_refresh_job = None
         self._map_queue = queue.Queue()
+        self._geocode_queue = queue.Queue()
         self._map_tiles = {}
         self._map_errors = {}
         self._map_images = []
@@ -71,9 +72,18 @@ class ModernDemo(Demo):
         self.map_center_lat = -4.325
         self.map_center_lon = 15.322
         self.map_location_path = self.config_path.parent / "camera_location.json"
+        self._map_live_dir = Path("/tmp/tricolor-map")
+        self._map_live_state_path = self._map_live_dir / "live.json"
+        self._map_live_frame_path = self._map_live_dir / "frame.jpg"
+        self._map_live_last_published = 0.0
         self.speed_calibrations_path = self.config_path.parent / "speed_calibrations.json"
         self.map_lat_var = ctk.StringVar(value="-4.325000")
         self.map_lon_var = ctk.StringVar(value="15.322000")
+        self.map_search_var = ctk.StringVar(value="")
+        self.map_search_choice = ctk.StringVar(value="Choisir un résultat")
+        self._map_search_results = {}
+        self._geocode_cache = {}
+        self._last_geocode_request = 0.0
         self._load_camera_location()
         self._build_sidebar()
         self._build_workspace()
@@ -454,6 +464,7 @@ class ModernDemo(Demo):
         self._label(speed_header, "Vitesse des véhicules", 13, "bold").pack(side="left", anchor="w")
         self.speed_status_var = ctk.StringVar(value=self._speed_status_text())
         self._label(speed_header, "km/h", 11, "bold", color=ACCENT).pack(side="right")
+        self.speed_metrics_var = ctk.StringVar(value="Vitesses calculées : désactivées ou calibrage requis")
         speed_controls = ctk.CTkFrame(speed_panel, fg_color="transparent")
         speed_controls.pack(fill="x", padx=8, pady=(0, 2))
         ctk.CTkSwitch(speed_controls, text="Afficher les labels de classe", variable=self.show_detection_labels,
@@ -475,6 +486,8 @@ class ModernDemo(Demo):
                       height=28, font=(FONT, 10)).pack(side="left", padx=(5, 8))
         ctk.CTkLabel(speed_panel, textvariable=self.speed_status_var, font=(FONT, 10), text_color=SUBTEXT,
                      anchor="w", justify="left", wraplength=330).pack(fill="x", padx=12, pady=(0, 8))
+        ctk.CTkLabel(speed_panel, textvariable=self.speed_metrics_var, font=(FONT, 10, "bold"), text_color=ACCENT,
+                     anchor="w", justify="left", wraplength=330).pack(fill="x", padx=12, pady=(0, 9))
 
         scroll = ctk.CTkScrollableFrame(tab, fg_color="transparent", corner_radius=0)
         scroll.pack(fill="both", expand=True)
@@ -603,6 +616,27 @@ class ModernDemo(Demo):
         self._label(frame, "Position de la caméra", 14, "bold").pack(anchor="w", pady=(7, 2))
         self._label(frame, "Cliquez sur la carte pour placer le repère. Les coordonnées sont ajoutées aux alertes Telegram.",
                     10, color=SUBTEXT, wraplength=300, justify="left").pack(anchor="w", pady=(0, 8))
+        search_row = ctk.CTkFrame(frame, fg_color="transparent")
+        search_row.pack(fill="x", pady=(0, 5))
+        search_entry = ctk.CTkEntry(search_row, textvariable=self.map_search_var, height=32, corner_radius=7,
+                                    placeholder_text="Avenue, quartier ou lieu à Kinshasa")
+        search_entry.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        search_entry.bind("<Return>", lambda _event: self._search_map_place())
+        ctk.CTkButton(search_row, text="Rechercher", command=self._search_map_place, width=88,
+                      fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color="#101411",
+                      height=32, corner_radius=6, font=(FONT, 10, "bold")).pack(side="right")
+        result_row = ctk.CTkFrame(frame, fg_color="transparent")
+        result_row.pack(fill="x", pady=(0, 5))
+        self.map_search_menu = ctk.CTkOptionMenu(
+            result_row, variable=self.map_search_choice, values=["Choisir un résultat"],
+            fg_color=PANEL, button_color=PANEL, button_hover_color="#354239",
+            dropdown_fg_color=PANEL_ALT, text_color=TEXT, corner_radius=6, height=30,
+            dynamic_resizing=False,
+        )
+        self.map_search_menu.pack(side="left", fill="x", expand=True, padx=(0, 5))
+        ctk.CTkButton(result_row, text="Centrer", command=self._center_selected_map_result,
+                      width=70, fg_color=PANEL, hover_color="#354239", text_color=TEXT,
+                      height=30, corner_radius=6, font=(FONT, 10)).pack(side="right")
         self.map_canvas = Canvas(frame, bg="#18211c", highlightthickness=0, cursor="crosshair", height=260)
         self.map_canvas.pack(fill="both", expand=True)
         self.map_canvas.bind("<Configure>", lambda _event: self._draw_map())
@@ -621,15 +655,206 @@ class ModernDemo(Demo):
         row = ctk.CTkFrame(frame, fg_color="transparent")
         row.pack(fill="x", pady=(2, 2))
         self._label(row, "Latitude", 10, color=SUBTEXT).pack(side="left")
-        ctk.CTkEntry(row, textvariable=self.map_lat_var, width=95, height=30, corner_radius=7).pack(side="left", padx=(4, 8))
+        latitude_entry = ctk.CTkEntry(row, textvariable=self.map_lat_var, width=95, height=30, corner_radius=7)
+        latitude_entry.pack(side="left", padx=(4, 8))
         self._label(row, "Longitude", 10, color=SUBTEXT).pack(side="left")
-        ctk.CTkEntry(row, textvariable=self.map_lon_var, width=95, height=30, corner_radius=7).pack(side="left", padx=4)
+        longitude_entry = ctk.CTkEntry(row, textvariable=self.map_lon_var, width=95, height=30, corner_radius=7)
+        longitude_entry.pack(side="left", padx=4)
+        latitude_entry.bind("<Return>", lambda _event: self._center_map_coordinates())
+        longitude_entry.bind("<Return>", lambda _event: self._center_map_coordinates())
+        ctk.CTkButton(row, text="Centrer / pointer", command=self._center_map_coordinates, width=105,
+                      fg_color=PANEL, hover_color="#354239", text_color=TEXT,
+                      height=30, corner_radius=6, font=(FONT, 9, "bold")).pack(side="right", padx=(3, 0))
         ctk.CTkButton(frame, text="Enregistrer la position caméra", command=self._save_camera_location,
                       fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color="#101411",
                       height=34, corner_radius=6, font=(FONT, 10, "bold")).pack(fill="x", pady=(5, 4))
         self._label(frame, "Carte © OpenStreetMap contributors · clic gauche : position · clic droit : déplacer · molette : zoom",
                     9, color=SUBTEXT, wraplength=310, justify="left").pack(anchor="w", pady=(2, 4))
         self.after(500, self._draw_map)
+
+    def _search_map_place(self):
+        query = self.map_search_var.get().strip()
+        if len(query) < 3:
+            self.status.set("Saisissez au moins 3 caractères pour rechercher une avenue ou un lieu.")
+            return
+        normalized = query.casefold()
+        if normalized in self._geocode_cache:
+            self._show_geocode_results(normalized, self._geocode_cache[normalized], None)
+            return
+        now = time.monotonic()
+        if now - self._last_geocode_request < 1.0:
+            self.status.set("Patientez une seconde avant une nouvelle recherche de lieu.")
+            return
+        self._last_geocode_request = now
+        self.status.set(f"Recherche de lieu : {query}…")
+        threading.Thread(target=self._geocode_place, args=(query, normalized), daemon=True).start()
+
+    def _geocode_place(self, query, cache_key):
+        search_query = query
+        if "kinshasa" not in query.casefold() and "rd congo" not in query.casefold():
+            search_query = f"{query}, Kinshasa, Democratic Republic of the Congo"
+        url = (
+            "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5"
+            "&addressdetails=1&accept-language=fr&q=" + quote(search_query)
+        )
+        try:
+            request = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "TrafficAI-LocalCamera/1.0 (manual camera location search)",
+                    "Accept": "application/json",
+                },
+            )
+            with urllib.request.urlopen(request, timeout=12) as response:
+                results = json.loads(response.read().decode("utf-8"))
+            parsed = []
+            for result in results:
+                lat, lon = float(result["lat"]), float(result["lon"])
+                label = str(result.get("display_name", query)).strip()
+                if -85.0511 <= lat <= 85.0511 and -180 <= lon <= 180:
+                    parsed.append({"label": label, "latitude": lat, "longitude": lon})
+            self._geocode_queue.put((cache_key, parsed, None))
+        except (OSError, urllib.error.URLError, TimeoutError, ValueError, KeyError, json.JSONDecodeError) as exc:
+            self._geocode_queue.put((cache_key, [], str(exc)))
+
+    def _show_geocode_results(self, cache_key, results, error):
+        if error:
+            self.status.set(f"Recherche impossible : vérifiez la connexion Internet ({error}).")
+            return
+        if not results:
+            self.status.set("Aucun lieu trouvé. Essayez avec l’avenue, le quartier et Kinshasa.")
+            self._map_search_results = {}
+            self.map_search_choice.set("Aucun résultat")
+            self.map_search_menu.configure(values=["Aucun résultat"])
+            return
+        self._geocode_cache[cache_key] = results
+        labels = []
+        self._map_search_results = {}
+        for index, result in enumerate(results, 1):
+            short_label = result["label"]
+            if len(short_label) > 68:
+                short_label = short_label[:65] + "…"
+            option = f"{index}. {short_label}"
+            labels.append(option)
+            self._map_search_results[option] = result
+        self.map_search_menu.configure(values=labels)
+        self.map_search_choice.set(labels[0])
+        self._apply_map_search_result(labels[0])
+
+    def _center_selected_map_result(self):
+        self._apply_map_search_result(self.map_search_choice.get())
+
+    def _apply_map_search_result(self, choice):
+        result = self._map_search_results.get(choice)
+        if not result:
+            self.status.set("Choisissez d’abord un lieu dans les résultats de recherche.")
+            return
+        self._set_camera_map_location(result["latitude"], result["longitude"], result["label"])
+
+    def _center_map_coordinates(self):
+        try:
+            lat = float(self.map_lat_var.get().replace(",", "."))
+            lon = float(self.map_lon_var.get().replace(",", "."))
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError
+        except ValueError:
+            self.status.set("Coordonnées invalides : latitude −90…90, longitude −180…180.")
+            return
+        place = self.camera_location_var.get().strip()
+        if " · GPS " in place:
+            place = place.split(" · GPS ", 1)[0]
+        elif place.startswith("GPS "):
+            place = ""
+        self._set_camera_map_location(lat, lon, place)
+
+    def _set_camera_map_location(self, lat, lon, place=""):
+        self.map_center_lat, self.map_center_lon = float(lat), float(lon)
+        self.map_zoom = max(self.map_zoom, 16)
+        self.map_lat_var.set(f"{lat:.6f}")
+        self.map_lon_var.set(f"{lon:.6f}")
+        self.camera_location_var.set(str(place).strip()[:150])
+        self._save_camera_location()
+
+    def _publish_map_snapshot(self):
+        """Publish only the latest annotated frame and aggregate metrics for the map page."""
+        now = time.monotonic()
+        if now - self._map_live_last_published < 1.0 or self.frame is None:
+            return
+        self._map_live_last_published = now
+        try:
+            self._map_live_dir.mkdir(parents=True, exist_ok=True)
+            frame = self.frame
+            height, width = frame.shape[:2]
+            scale = min(1.0, 720 / max(width, height))
+            if scale < 1.0:
+                frame = cv2.resize(frame, (round(width * scale), round(height * scale)), interpolation=cv2.INTER_AREA)
+            ok, encoded = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 72])
+            if ok:
+                temporary_frame = self._map_live_frame_path.with_suffix(".tmp.jpg")
+                temporary_frame.write_bytes(encoded.tobytes())
+                temporary_frame.replace(self._map_live_frame_path)
+
+            tracked = self.tracked_for_click
+            class_counts = {}
+            speeds = []
+            if tracked is not None and tracked.class_id is not None and self.model is not None:
+                names = getattr(self.model, "names", {})
+                aliases = {"truck": "camion", "motorcycle": "moto", "motorbike": "moto", "bike": "moto", "person": "person"}
+                for class_id in tracked.class_id:
+                    name = names.get(int(class_id), str(class_id)) if isinstance(names, dict) else names[int(class_id)]
+                    name = aliases.get(str(name).lower(), str(name).lower())
+                    class_counts[name] = class_counts.get(name, 0) + 1
+                if tracked.tracker_id is not None:
+                    for track_id in tracked.tracker_id:
+                        speed = self.track_speeds.get(int(track_id))
+                        if speed and speed[1] == "km/h":
+                            speeds.append(round(float(speed[0]), 1))
+
+            line_metrics = []
+            for name, counter in self.line_counters.items():
+                line_metrics.append({
+                    "name": name,
+                    "in": self.class_counts(counter.in_count_per_class),
+                    "out": self.class_counts(counter.out_count_per_class),
+                })
+            zone_metrics = [
+                {"name": name, "present": int(metrics.vehicle_count), "max_dwell_s": round(float(metrics.max_dwell_seconds), 1)}
+                for name, metrics in self.custom_zone_metrics.items()
+            ]
+            place = self.camera_location_var.get().strip()
+            if " · GPS " in place:
+                place = place.split(" · GPS ", 1)[0]
+            try:
+                latitude = float(self.map_lat_var.get().replace(",", "."))
+                longitude = float(self.map_lon_var.get().replace(",", "."))
+            except (ValueError, AttributeError):
+                latitude, longitude = -4.325, 15.322
+            payload = {
+                "camera": Path(str(self.source or "Caméra active")).name,
+                "source": str(self.source or ""),
+                "place": place,
+                "latitude": latitude,
+                "longitude": longitude,
+                "active": bool(self.running),
+                "updated_at": time.time(),
+                "vehicles": int(len(tracked)) if tracked is not None else 0,
+                "classes": class_counts,
+                "stops": int(len(self.stationary_alerts)),
+                "forbidden_alerts": int(len(self.forbidden_zone_alerts)),
+                "wrong_way_alerts": int(len(self.line_wrong_way_alerts)),
+                "fps": round(float(self.processing_fps), 1),
+                "gpu": int(self.gpu_util),
+                "speeds_kmh": speeds,
+                "lines": line_metrics,
+                "zones": zone_metrics,
+            }
+            temporary_state = self._map_live_state_path.with_suffix(".tmp")
+            temporary_state.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            temporary_state.replace(self._map_live_state_path)
+        except (OSError, TypeError, ValueError, IndexError, AttributeError):
+            LOGGER = getattr(backend, "LOGGER", None)
+            if LOGGER:
+                LOGGER.exception("Publication des données de carte impossible")
 
     @staticmethod
     def _world_pixel(lat, lon, zoom):
@@ -721,6 +946,12 @@ class ModernDemo(Demo):
                     self.status.set("Carte indisponible hors ligne; vous pouvez entrer les coordonnées manuellement.")
             if getattr(self, "map_canvas", None) and self.map_canvas.winfo_exists():
                 self._draw_map()
+        except queue.Empty:
+            pass
+        try:
+            while True:
+                cache_key, results, error = self._geocode_queue.get_nowait()
+                self._show_geocode_results(cache_key, results, error)
         except queue.Empty:
             pass
         if self.winfo_exists():
