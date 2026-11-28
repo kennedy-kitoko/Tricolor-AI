@@ -45,6 +45,8 @@ services:
       - ./app.py:/app/app.py:ro
       - ./recordings_server.py:/app/recordings_server.py:ro
       - ./camera_map.html:/app/camera_map.html:ro
+      - ./web_server.py:/app/web_server.py:ro
+      - ./web:/app/web:ro
       - ./start_tk_vnc_modern.sh:/usr/local/bin/start_tk_vnc_modern.sh:ro
 
 volumes:
@@ -53,3 +55,4 @@ volumes:
   tricolorai-config:
     external: true
   tricolorai-zones:
+

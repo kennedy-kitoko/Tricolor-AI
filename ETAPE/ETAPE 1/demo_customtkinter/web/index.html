@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101612"><title>Tricolor AI · Centre de trafic</title>
+  <link rel="stylesheet" href="/web/app.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="#live"><span class="brand-mark">T</span><span><b>TRICOLOR AI</b><small>CENTRE DE TRAFIC</small></span></a>
+      <div class="side-label">SOURCE D’ANALYSE</div>
+      <label class="field-label">Modèle d’inférence</label><select id="model-select"></select>
+      <button class="button subtle full" id="upload-model">Importer un modèle</button><input hidden id="model-file" type="file" accept=".engine,.onnx,.pt">
+      <label class="field-label">Vidéo ou caméra</label><select id="source-select"></select>
+      <div class="inline"><input id="source-url" placeholder="URL RTSP / HTTP caméra"><button class="button subtle" id="use-url">Utiliser</button></div>
+      <button class="button subtle full" id="upload-video">Importer une vidéo</button><input hidden id="video-file" type="file" accept="video/*,.mkv">
+      <label class="field-label">Profil de zones</label><select id="profile-select"></select>
+      <div class="grid2"><button class="button subtle" id="upload-profile">Importer JSON</button><button class="button subtle" id="refresh-state">Actualiser</button></div><input hidden id="profile-file" type="file" accept=".json">
+      <div class="divider"></div><div class="side-label">NAVIGATION</div>
+      <nav id="navigation">
+        <button data-view="live" class="nav-item active"><span>◉</span> Flux en direct</button>
+        <button data-view="zones" class="nav-item"><span>⌗</span> Zones et lignes</button>
+        <button data-view="metrics" class="nav-item"><span>▥</span> Métriques</button>
+        <button data-view="alerts" class="nav-item"><span>⚑</span> Alertes</button>
+        <button data-view="map" class="nav-item"><span>⌖</span> Carte des caméras</button>
+        <button data-view="settings" class="nav-item"><span>⚙</span> Réglages</button>
+        <button data-view="recordings" class="nav-item"><span>▷</span> Enregistrements</button>
+      </nav>
+      <div class="sidebar-foot"><span class="pulse"></span><span>Inférence locale · CUDA / TensorRT</span></div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar"><div><div class="eyebrow">SUPERVISION URBAINE</div><h1 id="view-title">Flux en direct</h1></div>
+        <div class="health"><span id="connection" class="status-pill"><i></i>Connexion…</span><span class="metric-pill" id="backend-badge">Python · local</span><span class="metric-pill" id="gpu-badge">GPU · —</span><span class="metric-pill" id="fps-badge">— FPS</span></div>
+      </header>
+
+      <section class="view active" id="view-live">
+        <div class="commandbar">
+          <button class="button secondary" id="load-source">Charger la source</button><button class="button primary" id="start">Démarrer l’inférence</button><button class="button secondary" id="pause">Pause</button><button class="button secondary" id="reset">Réinitialiser</button><button class="button danger" id="record">Enregistrer vidéo</button>
+          <span id="source-status" class="status-text">Aucune source chargée</span>
+        </div>
+        <div class="live-grid">
+          <article class="panel video-panel"><div class="panel-heading"><div><b>Flux traité</b><small>Annotations, suivi et événements en direct</small></div><span class="live-tag"><i></i>LOCAL</span></div>
+            <div class="video-stage" id="video-stage"><img id="video-stream" alt="Flux vidéo annoté en direct"><canvas id="drawing-layer"></canvas><div class="empty-state" id="video-empty"><span>◉</span><b>Chargez une vidéo ou une caméra</b><small>Le flux annoté apparaîtra ici</small></div></div>
+            <div class="video-footer"><span id="video-meta">En attente d’une source</span><span id="telegram-mini">Telegram · prêt</span></div>
+          </article>
+          <aside class="panel live-summary"><div class="panel-heading"><div><b>Vue d’ensemble</b><small>État du flux actif</small></div></div>
+            <div class="stat-grid"><div class="stat"><small>Objets suivis</small><b id="objects-stat">0</b></div><div class="stat"><small>Arrêts confirmés</small><b id="stops-stat">0</b></div><div class="stat"><small>Zones interdites</small><b id="forbidden-stat">0</b></div><div class="stat"><small>Sens inverses</small><b id="wrong-stat">0</b></div></div>
+            <div class="section-title">Classes détectées</div><div id="class-summary" class="chip-list"><span class="muted">Aucune donnée</span></div>
+            <div class="section-title">Alertes actives</div><div id="alert-preview" class="event-list"><span class="muted">Aucune alerte active.</span></div>
+          </aside>
+        </div>
+        <div class="panel toolbar"><div class="toolbar-title"><b>Affichage</b><small>Contrôles rapides du flux</small></div>
+          <label class="control">Confiance <input id="quick-confidence" type="number" min="0.01" max="1" step="0.01" value="0.15"></label>
+          <label class="control">Style <select id="quick-style"><option>Actuelle</option><option>Boîtes</option><option>Boîtes arrondies</option><option>Points</option><option>Triangles</option><option>Carte de chaleur</option></select></label>
+          <button id="quick-color" class="button green small">Annotations : vert vif</button>
+          <label class="check"><input id="quick-labels" type="checkbox" checked> Labels</label><label class="check"><input id="quick-traces" type="checkbox"> Trajectoires</label><label class="check"><input id="quick-speed" type="checkbox"> Vitesse km/h</label>
+        </div>
+      </section>
+
+      <section class="view" id="view-zones">
+        <div class="page-intro"><div><h2>Éditeur de zones et de lignes</h2><p>Dessinez sur l’image. Sélectionnez une fonction de zone, modifiez ses seuils puis validez le profil.</p></div><select id="zone-profile-select"></select></div>
+        <div class="editor-layout"><article class="panel editor-video"><div class="panel-heading"><div><b>Plan de la caméra</b><small>Cliquez pour ajouter des sommets · glissez un sommet pour le déplacer</small></div><span id="frame-size" class="muted">—</span></div><div class="video-stage editor-stage" id="editor-stage"><img id="editor-frame" alt="Image source"><canvas id="editor-canvas"></canvas><div class="empty-state" id="editor-empty"><b>Chargez une source avant de dessiner</b></div></div>
+            <div class="drawing-actions"><button id="start-drawing" class="button secondary">Démarrer le dessin</button><button id="finish-drawing" class="button primary">Terminer le tracé</button><button id="cancel-drawing" class="button secondary">Annuler</button><button id="save-zones" class="button green">Sauvegarder le profil</button><button id="load-zones" class="button secondary">Charger le profil</button></div>
+          </article>
+          <article class="panel zone-editor"><div class="section-title">Nouveau tracé</div>
+            <label class="field-label">Type de tracé</label><select id="draw-type"><option value="custom">Zone personnalisée</option><option value="line">Ligne de comptage</option><option value="approach">Voie d’intersection (entrée/sortie)</option></select>
+            <div id="zone-fields"><label class="field-label">Nom de la zone</label><input id="zone-name" value="Z1"><div class="check-row"><label class="check"><input id="zone-named" type="checkbox" checked> Zone nommée · arrêts et occupation</label><label class="check red-check"><input id="zone-forbidden" type="checkbox"> Zone interdite · alertes Telegram</label></div>
+              <label class="field-label">Classes suivies dans la zone nommée</label><div id="named-classes" class="class-checks"></div><label class="field-label">Classes interdites (les autres sont autorisées)</label><div id="forbidden-classes" class="class-checks"></div>
+              <div class="grid2"><label class="field-label">Seuil véhicules max<input id="zone-capacity" type="number" min="1" value="20"></label><label class="field-label">Arrêt ZN (secondes)<input id="zone-stop-delay" type="number" min="1" step="0.5" value="6"></label></div><label class="field-label">Présence ZT avant alerte (secondes)<input id="zone-forbidden-delay" type="number" min="1" step="0.5" value="6"></label>
+            </div>
+            <div id="line-fields" hidden><label class="field-label">Nom de la ligne</label><input id="line-name" value="L1"><label class="field-label">Sens normal de comptage</label><select id="line-direction"><option value="in">IN · sens normal</option><option value="out">OUT · sens normal</option></select><label class="check red-check"><input id="line-wrong-way" type="checkbox"> Signaler les passages en sens inverse</label></div>
+            <div id="approach-fields" hidden><label class="field-label">Voie</label><select id="approach-direction"><option>N</option><option>S</option><option>E</option><option>O</option></select><label class="field-label">Type</label><select id="approach-role"><option value="in">Entrée</option><option value="out">Sortie</option></select></div>
+            <div class="grid2"><button id="apply-zone-settings" class="button green">Appliquer les réglages de zone</button><button id="redraw-selected" class="button secondary">Redessiner sélection</button></div>
+            <div class="divider"></div><div class="section-title">Éléments enregistrés</div><div id="zone-list" class="zone-list"></div><div class="grid2"><button id="delete-selected" class="button danger">Supprimer sélection</button><button id="new-profile" class="button secondary">Nouveau profil</button></div>
+            <input id="calibration-width" type="hidden" value="3.5"><input id="calibration-length" type="hidden" value="10">
+          </article>
+        </div>
+      </section>
+
+      <section class="view" id="view-metrics"><div class="page-intro"><div><h2>Métriques de circulation</h2><p>Comptages IN/OUT, occupation, attentes, traversées et performance de l’inférence.</p></div><button class="button secondary" id="metrics-refresh">Actualiser</button></div><div id="metrics-cards" class="metric-cards"></div><div class="two-panels"><article class="panel"><div class="panel-heading"><b>Passages par ligne et classe</b></div><div id="line-metrics" class="table-wrap"></div></article><article class="panel"><div class="panel-heading"><b>Occupation des zones</b></div><div id="zone-metrics" class="table-wrap"></div></article></div><div class="panel"><div class="panel-heading"><b>Flux de traversée</b><small id="traversal-summary">—</small></div><div id="route-grid" class="route-grid"></div></div></section>
+
+      <section class="view" id="view-alerts"><div class="page-intro"><div><h2>Alertes et événements</h2><p>Arrêts confirmés, présence dans les zones interdites et circulation à contresens.</p></div><button id="send-alert" class="button danger">Envoyer une alerte Telegram maintenant</button></div><div id="telegram-status" class="panel notice">Telegram · en attente</div><div class="three-panels"><article class="panel"><div class="section-title">Véhicules immobiles</div><div id="stop-events" class="event-list"></div></article><article class="panel"><div class="section-title">Zones interdites</div><div id="forbidden-events" class="event-list"></div></article><article class="panel"><div class="section-title">Sens inverses</div><div id="wrong-events" class="event-list"></div></article></div></section>
+
+      <section class="view map-view" id="view-map"><div class="page-intro"><div><h2>Carte des caméras</h2><p>État du trafic, heatmap spatiale, localisation et métriques par caméra.</p></div><a class="button secondary" href="/map" target="_blank">Ouvrir la carte seule ↗</a></div><iframe title="Carte des caméras Traffic AI" src="/map"></iframe></section>
+
+      <section class="view" id="view-settings"><div class="page-intro"><div><h2>Réglages et règles</h2><p>Paramètres d’inférence, signalisation adaptative, vitesse et Telegram.</p></div></div>
+        <div class="settings-grid"><article class="panel"><div class="section-title">Détection et affichage</div><label class="field-label">Seuil de confiance<input id="setting-confidence" type="number" min="0.01" max="1" step="0.01" value="0.15"></label><div class="field-label">Classes à détecter</div><div id="detect-classes" class="class-checks"></div><label class="field-label">Style d’annotation<select id="setting-style"><option>Actuelle</option><option>Boîtes</option><option>Boîtes arrondies</option><option>Points</option><option>Triangles</option><option>Carte de chaleur</option></select></label><button id="setting-color" class="button green full">Annotations : vert vif</button><div class="check-stack"><label class="check"><input id="setting-labels" type="checkbox" checked> Afficher le nom de la classe</label><label class="check"><input id="setting-traces" type="checkbox"> Afficher les trajectoires</label><label class="check"><input id="setting-speed" type="checkbox"> Afficher la vitesse (véhicules uniquement)</label><label class="check"><input id="setting-crop" type="checkbox"> Crop au clic</label></div><button id="calibrate-speed" class="button secondary full">Calibrer la vitesse · 4 clics sur l’image</button><div id="speed-status" class="muted"></div></article>
+          <article class="panel"><div class="section-title">Seuils de congestion et feux</div><div class="grid2"><label class="field-label">Véhicules max / caméra<input id="camera-capacity" type="number" min="1" value="20"></label><label class="field-label">Véhicules max / voie<input id="max-vehicles" type="number" min="1" value="10"></label><label class="field-label">Attente maximale (s)<input id="max-wait" type="number" min="0" step="0.5" value="60"></label><label class="field-label">Vert minimal (s)<input id="min-green" type="number" min="0" step="0.5" value="15"></label><label class="field-label">Vert maximal (s)<input id="max-green" type="number" min="0" step="0.5" value="60"></label><label class="field-label">Transition jaune (s)<input id="yellow-time" type="number" min="0" step="0.5" value="5"></label><label class="field-label">Tout rouge (s)<input id="all-red-time" type="number" min="0" step="0.5" value="2"></label><label class="field-label">Délai d’arrêt caméra (s)<input id="stop-delay" type="number" min="1" step="0.5" value="6"></label></div><small class="muted">Carte : vert sous 80 %, jaune près du seuil, rouge au dépassement ou sur alerte.</small></article>
+          <article class="panel"><div class="section-title">Localisation et alertes Telegram</div><label class="field-label">Nom / lieu de la caméra<input id="camera-location" placeholder="Avenue, quartier, repère"></label><div class="grid2"><label class="field-label">Latitude<input id="camera-lat" type="number" step="0.000001"></label><label class="field-label">Longitude<input id="camera-lon" type="number" step="0.000001"></label></div><label class="field-label">Rappel automatique (s)<input id="telegram-interval" type="number" min="5" value="20"></label><label class="check"><input id="telegram-enabled" type="checkbox"> Alertes Telegram automatiques activées</label><button id="save-settings" class="button primary full">Enregistrer les réglages</button><div id="settings-status" class="muted"></div></article>
+        </div>
+      </section>
+
+      <section class="view" id="view-recordings"><div class="page-intro"><div><h2>Enregistrements</h2><p>Lire un clip traité dans l’interface et le télécharger sur votre PC.</p></div><button class="button secondary" id="refresh-recordings">Actualiser</button></div><div class="recording-layout"><article class="panel"><video id="recording-player" controls playsinline></video></article><article class="panel"><div class="section-title">Vidéos disponibles</div><div id="recording-list" class="recording-list"></div></article></div></section>
+
+      <footer class="footer"><span id="footer-status">Moteur Python local</span><span>Les vidéos et modèles restent sur le poste / conteneur connecté.</span></footer>
+    </main>
+  </div>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="/web/app.js" defer></script>
+</body>
+</html>
+

@@ -25,9 +25,8 @@ WM_PID=""
 VNC_PID=""
 NOVNC_PID=""
 APP_PID=""
-FILES_PID=""
 cleanup() {
-  for pid in "$APP_PID" "$FILES_PID" "$NOVNC_PID" "$VNC_PID" "$WM_PID" "$XVFB_PID"; do
+  for pid in "$APP_PID" "$NOVNC_PID" "$VNC_PID" "$WM_PID" "$XVFB_PID"; do
     [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true
   done
 }
@@ -53,10 +52,7 @@ x11vnc -display "$DISPLAY" -forever -shared -localhost -nopw -rfbport 5900 >/tmp
 VNC_PID=$!
 websockify --web=/usr/share/novnc 6080 127.0.0.1:5900 >/tmp/tricolor-novnc.log 2>&1 &
 NOVNC_PID=$!
-python3 /app/recordings_server.py >/tmp/tricolor-recordings.log 2>&1 &
-FILES_PID=$!
-sleep 1
-
-python /app/app_modern.py &
+python /app/web_server.py &
 APP_PID=$!
 wait "$APP_PID"
+

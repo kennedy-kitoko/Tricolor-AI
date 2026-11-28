@@ -26,7 +26,7 @@
 <body>
   <header>
     <div><div class="brand">TRAFFIC AI <span>·</span> CAMÉRAS</div><div class="sub">Carte de supervision · visualisation expérimentale</div></div>
-    <div class="actions"><a class="button" href="http://localhost:6081/" target="_blank" rel="noopener">Interface Tkinter</a><button class="button primary" id="new-camera">+ Ajouter une caméra</button></div>
+    <div class="actions"><a class="button" href="/">Interface Traffic AI</a><button class="button primary" id="new-camera">+ Ajouter une caméra</button></div>
   </header>
   <main>
     <div id="map"></div>
@@ -79,7 +79,7 @@
       const zoneSummary=isLive?(active.zones||[]).map(zone=>`<div class="popup-meta"><b>${esc(zone.name)}</b>${zone.named!==false?` · occupation ${Number(zone.present)||0}/${Number(zone.capacity)||vehicleThreshold}`:''}${zone.forbidden?` · ZT ${Number(zone.forbidden_count)||0} alerte(s) · seuil ${Number(zone.forbidden_threshold_s)||6}s`:''}</div>`).join(''):'';
       const metrics=isLive?`<div class="status-pill ${state.level==='alert'||state.level==='congested'?'alert':state.level==='warning'?'warning':'normal'}"><i class="state-dot ${state.level==='alert'||state.level==='congested'?'red':state.level==='warning'?'yellow':'green'}"></i>${esc(state.label)}</div><div class="kv"><span>Véhicules détectés</span><b>${state.vehicles??0} / ${vehicleThreshold}</b><span>Arrêts confirmés</span><b>${active.stops??0}</b><span>Alertes zone interdite</span><b>${active.forbidden_alerts??0}</b><span>Sens inverses</span><b>${active.wrong_way_alerts??0}</b><span>Traitement</span><b>${active.fps??0} FPS · GPU ${active.gpu??0}%</b></div>${zoneSummary?`<div class="rule"></div><b>Seuils par zone</b>${zoneSummary}`:''}<div class="rule"></div><b>Comptage par classe</b><div class="popup-meta">${counts(active.classes)}</div>${(active.lines||[]).map(line=>`<div class="popup-meta"><b>${esc(line.name)}</b> · IN ${counts(line.in)} · OUT ${counts(line.out)}</div>`).join('')}<img class="popup-preview" src="/api/frame.jpg?t=${Date.now()}" alt="Dernière image annotée">`:`<div class="status-pill unknown"><i class="state-dot gray"></i>Aucune donnée récente pour ce flux</div><div class="popup-meta">Caméra enregistrée, mais aucun comptage actuel ne lui est associé.</div>`;
       const controls=camera.id&&camera.id!=='__active__'?`<button class="delete-button" data-edit-camera="${esc(camera.id)}" title="Modifier cette caméra" aria-label="Modifier cette caméra">✎</button><button class="delete-button" data-delete-camera="${esc(camera.id)}" title="Supprimer cette caméra" aria-label="Supprimer cette caméra">×</button>`:'';
-      return `<div class="popup-title">${esc(camera.name||camera.camera||'Caméra')}</div><div class="popup-meta">${esc(camera.place||'')}${camera.latitude!=null?` · ${Number(camera.latitude).toFixed(6)}, ${Number(camera.longitude).toFixed(6)}`:''}</div>${metrics}<div class="popup-buttons"><a class="configure-button" href="http://localhost:6081/vnc.html" target="_blank" rel="noopener">${cameraSvg}Configurer le flux</a><a href="http://localhost:6082/" target="_blank" rel="noopener">Vidéos</a>${controls}</div>`;
+      return `<div class="popup-title">${esc(camera.name||camera.camera||'Caméra')}</div><div class="popup-meta">${esc(camera.place||'')}${camera.latitude!=null?` · ${Number(camera.latitude).toFixed(6)}, ${Number(camera.longitude).toFixed(6)}`:''}</div>${metrics}<div class="popup-buttons"><a class="configure-button" href="/">${cameraSvg}Configurer le flux</a><a href="/#recordings">Vidéos</a>${controls}</div>`;
     }
     function render(data){
       latest=data;const list=document.getElementById('camera-list');const active=data.active;if(active&&Number(active.camera_vehicle_threshold)>=1)vehicleThreshold=Number(active.camera_vehicle_threshold);const thresholdOutput=document.getElementById('vehicle-threshold');if(thresholdOutput)thresholdOutput.textContent=String(vehicleThreshold);const cameras=[...(data.cameras||[])];cameraRegistry.clear();cameras.forEach(camera=>cameraRegistry.set(String(camera.id),camera));
@@ -104,3 +104,4 @@
   </script>
 </body>
 </html>
+

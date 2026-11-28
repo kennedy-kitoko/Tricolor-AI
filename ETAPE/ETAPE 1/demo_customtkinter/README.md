@@ -1,27 +1,29 @@
-# Tricolor AI — interface d’observation du trafic
+# Tricolor AI — supervision du trafic en interface web
 
-Cette application **CustomTkinter** analyse une vidéo ou une caméra avec YOLO, suit les objets avec ByteTrack et présente les mesures de circulation dans un tableau de bord. Elle permet notamment de choisir un modèle (`.pt`, `.onnx` ou `.engine`), les classes et le seuil de confiance, les annotations et leurs couleurs, de dessiner des zones et lignes, et d’enregistrer la vidéo traitée. L’alerte d’immobilité peut transmettre des images annotées sur Telegram lorsque les identifiants Telegram sont configurés localement.
+L’interface opérateur est une application **HTML/CSS/JavaScript** servie par **FastAPI**. Le moteur d’inférence demeure en **Python**, avec YOLO, ByteTrack, Supervision, CUDA et TensorRT. Le navigateur reçoit les images annotées en direct par MJPEG et l’état des métriques/alertes par WebSocket.
+
+L’interface web regroupe le choix de la source et du modèle, les annotations, l’éditeur de zones et lignes, les métriques, les alertes Telegram, les réglages, la carte des caméras et les vidéos enregistrées. Le code `app.py` / `app_modern.py` est conservé comme moteur de compatibilité caché pour réutiliser les fonctionnalités existantes pendant la migration ; aucune fenêtre Tkinter n’est présentée à l’opérateur.
 
 Les mesures et alertes sont des aides à l’observation ; elles ne commandent pas de feux réels.
 
 ## Démarrer avec Docker Desktop sous Windows
 
-Le conteneur reprend l’image locale `tricolorai:backend`, qui doit déjà contenir les dépendances CUDA et TensorRT utilisées par le projet. Le Dockerfile ajoute uniquement Xvfb, un gestionnaire de fenêtres léger et noVNC pour afficher l’interface Tkinter dans le navigateur.
+Le conteneur reprend l’image locale `tricolorai:backend`, qui doit déjà contenir les dépendances CUDA et TensorRT du moteur. Le Dockerfile ajoute FastAPI/Uvicorn pour l’interface web ainsi qu’un écran X virtuel pour le moteur de compatibilité.
 
 Depuis ce dossier, exécuter :
 
 ```powershell
-docker compose up -d --build
+docker compose -f compose.modern.yaml up -d --build
 ```
 
-Ouvrir ensuite [http://localhost:6080/vnc.html?autoconnect=1&resize=scale](http://localhost:6080/vnc.html?autoconnect=1&resize=scale). Le port noVNC est publié uniquement sur `127.0.0.1`.
+Ouvrir l’interface principale : [http://localhost:6082](http://localhost:6082). La carte caméra est aussi intégrée dans cette interface, et reste accessible directement sur [http://localhost:6082/map](http://localhost:6082/map). Le port noVNC de compatibilité reste disponible sur [http://localhost:6081/vnc.html?autoconnect=1&resize=scale](http://localhost:6081/vnc.html?autoconnect=1&resize=scale). Les ports sont publiés uniquement sur `127.0.0.1`.
 
 Commandes utiles :
 
 ```powershell
-docker compose logs -f tricolorai
-docker compose stop
-docker compose start
+docker compose -f compose.modern.yaml logs -f tricolorai-modern
+docker compose -f compose.modern.yaml stop
+docker compose -f compose.modern.yaml start
 ```
 
 Docker Desktop doit être configuré pour exposer le GPU NVIDIA au conteneur. Le fichier Compose utilise les volumes persistants externes `tricolorai-data` et `tricolorai-config`. Les vidéos, modèles et paramètres de Telegram ne sont pas inclus dans Git ; le profil local sélectionné doit exister dans `/data`.
@@ -45,3 +47,4 @@ python app.py
 ## Compatibilité TensorRT
 
 Les engines TensorRT sont liés à leur configuration d’export (GPU, version TensorRT/CUDA et dimensions d’entrée). L’application laisse Ultralytics lire la forme d’entrée enregistrée dans l’engine au lieu d’imposer une taille de 640 pixels. Un engine créé pour un autre matériel ou une autre version TensorRT peut devoir être réexporté.
+
