@@ -58,3 +58,4 @@ volumes:
   tricolorai-config:
     external: true
   tricolorai-zones:
+

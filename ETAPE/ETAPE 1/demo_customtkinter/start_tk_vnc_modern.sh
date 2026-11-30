@@ -55,3 +55,4 @@ NOVNC_PID=$!
 python /app/web_server.py &
 APP_PID=$!
 wait "$APP_PID"
+

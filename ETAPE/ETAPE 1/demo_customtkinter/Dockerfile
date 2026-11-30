@@ -19,3 +19,4 @@ RUN chmod +x /usr/local/bin/start_tk_vnc.sh
 ENV DISPLAY=:99
 EXPOSE 6080
 CMD ["/usr/local/bin/start_tk_vnc.sh"]
+
