@@ -10,8 +10,9 @@ import requests
 import subprocess
 import threading
 import time
+from concurrent.futures import Future
 from pathlib import Path
-from typing import Any, ClassVar, Literal
+from typing import Any, Callable, TypeVar
 from urllib.parse import quote
 
 import customtkinter as ctk
@@ -22,9 +23,10 @@ import uvicorn
 from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from traffic_api_models import AssetRenameRequest, ControlRequest, LineCountSnapshot, ZoneProfileRequest
 
-from app import AdaptiveConfig, CAMERA_PREFIX, DIRECTIONS, NO_ZONES, VIDEO_EXTENSIONS, ZoneProfile
+from traffic_capture import CAMERA_PREFIX, VIDEO_EXTENSIONS, discover_camera_sources
+from traffic_models import AdaptiveConfig, DIRECTIONS, NO_ZONES, ZoneProfile, approach_polygons
 from app_modern import ModernDemo
 
 
@@ -40,112 +42,32 @@ ui: ModernDemo | None = None
 ui_thread_id: int | None = None
 
 
-class SchemaRegistryMeta(type(BaseModel)):
-    """Register API contracts as Pydantic models are declared."""
-    registry: ClassVar[dict[str, type[BaseModel]]] = {}
+ResultT = TypeVar("ResultT")
 
-    def __new__(mcls, name, bases, namespace, **kwargs):
-        model = super().__new__(mcls, name, bases, namespace, **kwargs)
-        if name != "APIContract":
-            mcls.registry[name] = model
-        return model
-
-
-class APIContract(BaseModel, metaclass=SchemaRegistryMeta):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    __api_contract__: ClassVar[bool] = True
-
-
-class ControlPayload(APIContract):
-    source: str | None = None
-    profile: str | None = None
-    model: str | None = None
-    name: str | None = None
-    filename: str | None = None
-    named: bool | None = None
-    forbidden: bool | None = None
-    capacity: int | None = Field(default=None, ge=1, le=100_000)
-    stationary_threshold: float | None = Field(default=None, ge=0, le=86_400)
-    forbidden_threshold: float | None = Field(default=None, ge=0, le=86_400)
-    named_classes: list[str] | None = None
-    forbidden_classes: list[str] | None = None
-    confidence: float | None = Field(default=None, ge=0.01, le=1)
-    classes: list[str] | None = None
-    annotation_style: str | None = None
-    annotation_red: bool | None = None
-    labels: bool | None = None
-    traces: bool | None = None
-    speed_labels: bool | None = None
-    crop_click: bool | None = None
-    person_blur: bool | None = None
-    person_blur_source: str | None = None
-    x: float | None = None
-    y: float | None = None
-    camera_vehicle_threshold: int | None = None
-    max_vehicles: int | None = None
-    max_wait: float | None = None
-    min_green: float | None = None
-    max_green: float | None = None
-    yellow_time: float | None = None
-    all_red_time: float | None = None
-    phase_green_times: dict[str, float] | None = None
-    stationary_alert_delay: float | None = None
-    camera_stop_alerts_enabled: bool | None = None
-    telegram_reminder_interval: float | None = None
-    telegram_alerts_enabled: bool | None = None
-    camera_location: str | None = None
-    latitude: float | None = Field(default=None, ge=-90, le=90)
-    longitude: float | None = Field(default=None, ge=-180, le=180)
-    place: str | None = None
-
-
-class ControlRequest(APIContract):
-    action: Literal["load_source", "load_profile", "zone_settings", "select_model", "start", "pause", "reset", "record", "manual_alert", "select_track", "save_config", "options", "camera_location"]
-    payload: ControlPayload = Field(default_factory=ControlPayload)
-
-
-class LineCountSnapshot(APIContract):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-    incoming: dict[str, int] = Field(default_factory=dict, alias="in")
-    incoming_total: int = Field(default=0, ge=0, alias="in_total")
-    outgoing: dict[str, int] = Field(default_factory=dict, alias="out")
-    outgoing_total: int = Field(default=0, ge=0, alias="out_total")
-    normal_direction: Literal["in", "out"] = "in"
-    wrong_way_enabled: bool = False
-
-
-class ZoneProfileRequest(APIContract):
-    filename: str = Field(default="zones_web.json", max_length=120)
-    profile: ZoneProfile
-
-
-class AssetRenameRequest(APIContract):
-    name: str = Field(min_length=1, max_length=180)
-
-
-def on_ui_thread(callback, timeout: float = 30.0):
+def on_ui_thread(callback: Callable[[], ResultT], timeout: float = 30.0) -> ResultT:
     """Run all Tk variables and engine controls on their owning event-loop thread."""
     if ui is None:
         raise RuntimeError("Le moteur Tricolor n’est pas initialisé.")
     if threading.get_ident() == ui_thread_id:
         return callback()
-    event = threading.Event()
-    result: dict[str, Any] = {}
+    future: Future[ResultT] = Future()
 
-    def invoke():
+    def invoke() -> None:
+        if not future.set_running_or_notify_cancel():
+            return
         try:
-            result["value"] = callback()
-        except BaseException as exc:  # propagate validation and runtime errors to HTTP
-            result["error"] = exc
-        finally:
-            event.set()
+            future.set_result(callback())
+        except Exception as exc:
+            future.set_exception(exc)
 
     ui.after(0, invoke)
-    if not event.wait(timeout):
-        raise TimeoutError("Le moteur est occupé et n’a pas répondu à temps.")
-    if "error" in result:
-        raise result["error"]
-    return result.get("value")
+    try:
+        return future.result(timeout)
+    except TimeoutError as exc:
+        if future.done():
+            raise
+        future.cancel()
+        raise TimeoutError("Le moteur est occupé et n’a pas répondu à temps.") from exc
 
 
 def available_media() -> dict[str, list[str]]:
@@ -153,7 +75,7 @@ def available_media() -> dict[str, list[str]]:
         return {"models": [], "videos": [], "zones": []}
     models = ui.asset_names({".pt", ".onnx", ".engine"})
     videos = ui.asset_names(VIDEO_EXTENSIONS)
-    videos.extend(source for source in __import__("app").discover_camera_sources() if source not in videos)
+    videos.extend(source for source in discover_camera_sources() if source not in videos)
     if os.environ.get("TRICOLOR_CAMERA_URL"):
         videos.insert(0, "Caméra USB (direct)")
     zones = ui.zone_profile_names()
@@ -169,12 +91,14 @@ def current_profile() -> dict[str, Any]:
         "zones": ui.zones,
         "custom_zones": ui.custom_zones,
         "named_zones": sorted(ui.named_zone_names),
+        "parking_zones": sorted(ui.parking_zones),
         "custom_zone_classes": {key: sorted(value) for key, value in ui.custom_zone_class_filters.items()},
         "forbidden_zone_classes": {key: sorted(value) for key, value in ui.forbidden_zone_classes.items()},
         "forbidden_zones": sorted(ui.forbidden_zone_names),
         "stationary_thresholds": ui.stationary_thresholds,
         "zone_vehicle_thresholds": ui.zone_vehicle_thresholds,
         "forbidden_thresholds": ui.forbidden_thresholds,
+        "forbidden_distance_px": ui.forbidden_distance_px,
         "count_lines": ui.count_lines,
         "count_line_directions": ui.count_line_directions,
         "wrong_way_lines": sorted(ui.wrong_way_lines),
@@ -226,14 +150,20 @@ def state_snapshot() -> dict[str, Any]:
                               "moto": "motorcycle", "bike": "motorcycle", "personne": "person",
                               "human": "person", "men": "person", "voiture": "car"}.get(class_name, class_name)
                 zone_classes[class_name] = zone_classes.get(class_name, 0) + 1
+        parking = ui.parking_snapshot(name, recent_limit=100) if name in ui.parking_zones else None
+        if parking is not None:
+            zone_classes = parking["classes"]
         zones.append({
             "name": name,
             "points": polygon,
+            "parking": parking is not None,
+            "parking_entries": parking["entries"] if parking else 0,
+            "parking_vehicles": parking["vehicles"] if parking else [],
             "named": name in ui.named_zone_names,
             "forbidden": name in ui.forbidden_zone_names,
             "present": sum(zone_classes.values()),
             "classes": zone_classes,
-            "capacity": int(ui.zone_vehicle_thresholds.get(name, config.max_vehicles)),
+            "capacity": parking["capacity"] if parking else int(ui.zone_vehicle_thresholds.get(name, config.max_vehicles)),
             "max_dwell_s": round(float(metrics.max_dwell_seconds), 1) if metrics else 0,
             "stationary_threshold_s": float(ui.stationary_thresholds.get(name, 6)),
             "forbidden_threshold_s": float(ui.forbidden_thresholds.get(name, 6)),
@@ -245,7 +175,8 @@ def state_snapshot() -> dict[str, Any]:
     stops = [dict(alert) for alert in ui.stationary_alerts.values()]
     forbidden = [dict(alert) for alert in ui.forbidden_zone_alerts.values()]
     wrong_way = [dict(alert) for alert in ui.line_wrong_way_alerts.values()]
-    for event in [*stops, *forbidden, *wrong_way]:
+    waits = [dict(alert) for alert in ui.zone_wait_alerts.values()]
+    for event in [*stops, *forbidden, *wrong_way, *waits]:
         image_name = event.get("image_file") or ui.event_snapshot_files.get(str(event.get("event_key", "")))
         if image_name:
             event["image_file"] = image_name
@@ -257,6 +188,9 @@ def state_snapshot() -> dict[str, Any]:
     media = available_media()
     source_text = str(ui.source or "")
     source_option = source_text if source_text in media["videos"] else Path(source_text or "Aucune source").name
+    capacity_source, capacity_events = getattr(ui, "latest_capacity_events", ("", []))
+    if capacity_source != str(ui.source or ""):
+        capacity_events = []
     return {
         "source": str(ui.source or ""),
         "source_name": Path(str(ui.source or "Aucune source")).name,
@@ -279,12 +213,19 @@ def state_snapshot() -> dict[str, Any]:
         "zones": zones,
         "stops": stops,
         "forbidden_alerts": forbidden,
+        "capacity_events": capacity_events,
         "wrong_way_alerts": wrong_way,
+        "zone_wait_alerts": waits,
         "telegram_status": ui.telegram_status_var.get(),
         "confidence": ui.detection_confidence(),
         "selected_classes": [key for key, value in ui.class_selection.items() if value.get()],
         "annotation_style": ui.annotation_style.get(),
+        "label_size_percent": ui.label_size_percent,
+        "marker_size_percent": ui.marker_size_percent,
+        "marker_glow_enabled": ui.marker_glow_enabled,
+        "marker_glow_percent": ui.marker_glow_percent,
         "annotation_red": bool(ui.annotation_red.get()),
+        "annotation_palette": ui.annotation_palette.get(),
         "labels": bool(ui.show_detection_labels.get()) if getattr(ui, "show_detection_labels", None) else True,
         "traces": bool(ui.show_traces.get()),
         "speed_labels": bool(ui.show_speed_labels.get()),
@@ -512,7 +453,6 @@ async def control(request: ControlRequest):
             ui.draw()
         elif action == "zone_settings":
             name = str(payload.get("name", "")).strip()
-            from app import approach_polygons
             if name not in ui.custom_zones and name not in approach_polygons(ui.zones):
                 raise ValueError("Sélectionnez une zone ou une voie existante.")
             profile = current_profile()
@@ -537,13 +477,14 @@ async def control(request: ControlRequest):
                 profile["forbidden_zone_classes"][name] = list(payload.get("forbidden_classes", []))
             else:
                 profile["forbidden_thresholds"].pop(name, None)
+                profile["forbidden_distance_px"].pop(name, None)
                 profile["forbidden_zone_classes"].pop(name, None)
             filename = str(payload.get("filename") or getattr(ui, "_last_loaded_profile", None) or "zones_web.json")
             safe_name = Path(filename).name
             if not safe_name.lower().endswith(".json"):
                 raise ValueError("Le profil doit être un fichier JSON.")
             target = ZONE_DIR / safe_name
-            checked = __import__("app").ZoneProfile.model_validate(profile)
+            checked = ZoneProfile.model_validate(profile)
             target.parent.mkdir(parents=True, exist_ok=True)
             temp = target.with_suffix(".tmp")
             temp.write_text(json.dumps(checked.model_dump(mode="json"), ensure_ascii=False, indent=2), encoding="utf-8")
@@ -602,8 +543,7 @@ async def control(request: ControlRequest):
                     ui.phase_green_time_vars[name].set(str(duration))
             if "telegram_alerts_enabled" in values:
                 ui.telegram_alerts_enabled.set(bool(values["telegram_alerts_enabled"]))
-            if "camera_stop_alerts_enabled" in values:
-                ui.camera_stop_alerts_enabled.set(bool(values["camera_stop_alerts_enabled"]))
+
             if "camera_location" in values:
                 ui.camera_location_var.set(str(values["camera_location"])[:160])
             ui.save_control_config()
@@ -621,7 +561,7 @@ async def control(request: ControlRequest):
                 for name, var in ui.class_selection.items():
                     var.set(name in selected)
             if "annotation_style" in values:
-                allowed = {"Actuelle", "Boîtes", "Boîtes arrondies", "Points", "Triangles", "Carte de chaleur"}
+                allowed = {"Aucun", "Actuelle", "Boîtes", "Boîtes arrondies", "Ellipses", "Points", "Triangles", "Icônes", "Carte de chaleur"}
                 style = str(values["annotation_style"])
                 if style not in allowed:
                     raise ValueError("Style d’annotation inconnu.")
@@ -629,11 +569,22 @@ async def control(request: ControlRequest):
             for key, var in (("labels", ui.show_detection_labels), ("traces", ui.show_traces), ("speed_labels", ui.show_speed_labels), ("crop_click", ui.crop_click_enabled)):
                 if key in values:
                     var.set(bool(values[key]))
-            if "annotation_red" in values:
-                ui.annotation_red.set(bool(values["annotation_red"]))
+            if "label_size_percent" in values:
+                ui.label_size_percent = values["label_size_percent"]
+            if "marker_glow_enabled" in values:
+                ui.marker_glow_enabled = values["marker_glow_enabled"]
+            if "marker_glow_percent" in values:
+                ui.marker_glow_percent = values["marker_glow_percent"]
+            if "marker_size_percent" in values:
+                ui.marker_size_percent = values["marker_size_percent"]
+            palette = values.get("annotation_palette")
+            if palette is None and "annotation_red" in values:
+                palette = "rouge" if values["annotation_red"] else "vert"
+            if palette is not None:
+                ui.annotation_palette.set(palette)
+                ui.annotation_red.set(palette == "rouge")
+            if palette is not None or "marker_size_percent" in values:
                 ui.apply_annotation_colors()
-                if hasattr(ui, "annotation_palette"):
-                    ui.annotation_palette.set("rouge" if values["annotation_red"] else "vert")
             ui.save_control_config()
             ui.draw()
         elif action == "camera_location":
@@ -663,7 +614,7 @@ async def save_zones(request: ZoneProfileRequest):
             profile["source_name"] = Path(str(ui.source)).name
         height, width = ui.frame.shape[:2] if ui.frame is not None else (int(profile.get("size", [0, 0])[1]), int(profile.get("size", [0, 0])[0]))
         profile["size"] = [int(width), int(height)]
-        checked = __import__("app").ZoneProfile.model_validate(profile)
+        checked = ZoneProfile.model_validate(profile)
         destination.parent.mkdir(parents=True, exist_ok=True)
         temp = destination.with_suffix(".tmp")
         temp.write_text(json.dumps(checked.model_dump(mode="json"), ensure_ascii=False, indent=2), encoding="utf-8")

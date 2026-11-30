@@ -17,11 +17,24 @@
     #active{flex:1;overflow:auto}.camera-row{padding:10px;border:1px solid var(--line);border-radius:8px;margin:7px 0;cursor:pointer}.camera-row:hover{border-color:var(--green)}.online{color:var(--green)}.offline{color:#a2ada5}.kv{display:grid;grid-template-columns:1fr auto;gap:5px;margin:11px 0}.kv span:nth-child(odd){color:var(--muted)}.rule{height:1px;background:var(--line);margin:12px 0}
     form{display:grid;gap:8px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}input{min-width:0;width:100%;border:1px solid var(--line);border-radius:7px;background:#0d1410;color:var(--text);padding:9px;font:inherit}input:focus{outline:1px solid var(--green)}small,.muted{color:var(--muted)}
     .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#151d19;color:var(--text)}.leaflet-popup-content{margin:12px;min-width:250px}.popup-title{font-weight:700;font-size:15px}.popup-meta{color:var(--muted);font-size:12px;margin:4px 0 8px}.popup-preview{width:100%;aspect-ratio:16/9;object-fit:cover;background:#080b09;border-radius:6px}.popup-buttons{display:flex;gap:7px;margin-top:9px}.popup-buttons a,.popup-buttons button{flex:1;text-align:center;padding:8px 6px;border-radius:7px;background:#26362d;color:var(--text);text-decoration:none;font-size:12px;font-weight:650;border:0;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px}.popup-buttons .configure-button{background:linear-gradient(135deg,#8dff00,#58d900);color:#102009;box-shadow:0 3px 12px #72f00042}.popup-buttons .delete-button{background:#421f22;color:#ffb3b5;border:1px solid #793439;flex:0 0 auto;padding:8px 10px}.camera-icon{width:17px;height:17px;flex:none}
-    .camera-pin-wrap{background:none;border:0}.camera-pin{width:42px;height:53px;filter:drop-shadow(0 4px 5px #0008);transition:transform .15s,filter .15s}.camera-pin.active{filter:drop-shadow(0 0 8px #72f0aa) drop-shadow(0 4px 5px #0009)}.camera-pin.alert{filter:drop-shadow(0 0 10px #ff4248) drop-shadow(0 4px 5px #0009)}.camera-pin.congested{filter:drop-shadow(0 0 10px #ff4248) drop-shadow(0 4px 5px #0009)}.camera-pin.warning{filter:drop-shadow(0 0 9px #ffd43b) drop-shadow(0 4px 5px #0009)}.camera-pin.unknown{opacity:.72}.camera-pin:hover{transform:translateY(-3px)}
+    .camera-pin-wrap{background:none;border:0}.camera-pin{width:56px;height:70px;filter:drop-shadow(0 4px 5px #0008);transition:transform .15s,filter .15s}.camera-pin.active{filter:drop-shadow(0 0 8px #72f0aa) drop-shadow(0 4px 5px #0009)}.camera-pin.alert{filter:drop-shadow(0 0 10px #ff4248) drop-shadow(0 4px 5px #0009)}.camera-pin.congested{filter:drop-shadow(0 0 10px #ff4248) drop-shadow(0 4px 5px #0009)}.camera-pin.warning{filter:drop-shadow(0 0 9px #ffd43b) drop-shadow(0 4px 5px #0009)}.camera-pin.unknown{opacity:.72}.camera-pin:hover{transform:translateY(-3px)}
     .map-tools{background:#151d19ed;border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--text);box-shadow:0 3px 14px #0008;min-width:205px}.map-tools label{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700}.map-tools output{color:var(--green);font-size:15px}.map-legend{display:flex;gap:9px;margin-top:8px;color:var(--muted);font-size:11px}.map-legend span{white-space:nowrap}.state-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px}.state-dot.green{background:#72f000}.state-dot.yellow{background:#ffd43b}.state-dot.red{background:#ff4248}.state-dot.gray{background:#88938b}.status-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:99px;background:#202a23;font-size:11px;font-weight:750}.status-pill.alert{color:#ff7277;background:#421f22}.status-pill.warning{color:#ffe176;background:#423819}.status-pill.normal{color:#a7ff62;background:#1b3513}.status-pill.unknown{color:#a2ada5}
     #notice{font-size:12px;color:var(--muted);min-height:17px}.tag{display:inline-block;border-radius:99px;background:#26352c;padding:2px 8px;font-size:11px;color:#d7e3d9}
     @media(max-width:850px){main{height:auto;min-height:calc(100vh - 68px);grid-template-columns:1fr}#map{height:58vh;min-height:360px}aside{min-height:430px}header{padding:0 12px}.actions .button{padding:7px 9px;font-size:12px}}
-  </style>
+  .camera-pin-alerts{position:absolute;left:48px;top:-5px;display:grid;grid-template-columns:repeat(2,max-content);gap:3px;pointer-events:none}
+.camera-pin-alerts span{position:relative;display:grid;place-items:center;background:#18211d;border:1px solid #ff8388;border-radius:5px;width:32px;height:32px}
+.camera-pin-alerts b{position:absolute;right:-7px;bottom:-4px;background:#982b34;color:#fff;border-radius:8px;padding:0 3px;font-size:9px}
+.map-overview{width:152px;height:108px;border:2px solid #d8e2e0;border-radius:6px;box-shadow:0 2px 8px #0007;background:#dce4e0}
+@media(max-width:550px){.map-overview{width:105px;height:75px}.map-legend{flex-wrap:wrap}}
+.map-preview-layout{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:8px;align-items:start;width:min(480px,65vw);margin-top:8px}
+.map-preview-layout .popup-preview{width:100%;margin:0}
+.map-incident-list{display:grid;gap:6px;max-height:215px;overflow:auto}
+.map-incident{background:#222924;border:1px solid #553739;border-radius:5px;padding:5px;min-width:0}
+.map-incident div{display:flex;align-items:center;gap:4px}
+.map-incident small{display:block;color:var(--muted)}
+.map-incident-image{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;margin:4px 0;border-radius:3px}
+@media(max-width:560px){.map-preview-layout{grid-template-columns:minmax(0,1fr)}}
+</style>
 </head>
 <body>
   <header>
@@ -68,24 +81,99 @@
       const fresh=sameFeed&&Number.isFinite(Number(active.updated_at))&&(Date.now()/1000-Number(active.updated_at)<8);
       if(!fresh)return {level:'unknown',label:'Aucune donnée récente',vehicles:null,alerts:0};
       const vehicles=Math.max(0,Number(active.vehicles)||0);
-      const namedZones=(active.zones||[]).filter(zone=>zone.named!==false);
+      const namedZones=(active.zones||[]).filter(zone=>zone.named!==false||zone.parking);
       const zoneRatios=namedZones.map(zone=>Number(zone.present||0)/Math.max(1,Number(zone.capacity)||vehicleThreshold));
-      const zoneOver=zoneRatios.some(ratio=>ratio>1);
+      const zoneOver=zoneRatios.some(ratio=>ratio>=1);
       const zoneNear=zoneRatios.some(ratio=>ratio>=.8);
-      const alerts=(Number(active.stops)||0)+(Number(active.forbidden_alerts)||0)+(Number(active.wrong_way_alerts)||0);
-      if(alerts>0)return {level:'alert',label:`${alerts} alerte${alerts>1?'s':''} active${alerts>1?'s':''}`,vehicles,alerts};
-      if(vehicles>vehicleThreshold||zoneOver)return {level:'congested',label:'Seuil de congestion dépassé',vehicles,alerts};
+      const incidents = [
+        ["stop", "Véhicule immobilisé", Number(active.stops) || 0],
+        ["warning", "Zone interdite", Number(active.forbidden_alerts) || 0],
+        ["zone-approach", "Approche d’une zone interdite", Number(active.forbidden_approaches) || 0],
+        ["wrong_way", "Contresens", Number(active.wrong_way_alerts) || 0],
+        ["wait", "Attente maximale atteinte", Number(active.zone_wait_alerts) || 0],
+      ].filter(([, , count]) => count > 0);
+      const alerts = incidents.reduce((total, [, , count]) => total + count, 0);
+      const capacityIncidents = [
+        ["capacity-frame", "Seuil de l’image entière", Number(vehicles >= vehicleThreshold)],
+        ["capacity-zone", "Zone nommée saturée", namedZones.filter(zone => !zone.parking && Number(zone.present) >= (Number(zone.capacity) || vehicleThreshold)).length],
+        ["capacity-parking", "Parking complet", namedZones.filter(zone => zone.parking && Number(zone.present) >= (Number(zone.capacity) || vehicleThreshold)).length],
+      ].filter(([, , count]) => count > 0);
+      incidents.push(...capacityIncidents);
+      if(alerts>0)return {level:'alert',label:`${alerts} alerte${alerts>1?'s':''} active${alerts>1?'s':''}`,vehicles,alerts,incidents};
+      if(vehicles>=vehicleThreshold||zoneOver)return {level:'congested',label:'Seuil de congestion atteint',vehicles,alerts,incidents};
       if(vehicles>=Math.ceil(vehicleThreshold*.8)||zoneNear)return {level:'warning',label:'Seuil presque atteint',vehicles,alerts};
       return {level:'normal',label:'Trafic sous le seuil',vehicles,alerts};
     }
-    const icon=(state)=>{const colors={alert:'#ff3038',congested:'#ff3038',warning:'#ffd43b',normal:'#72f000',unknown:'#66736a'};const color=colors[state.level]||colors.unknown;const className=state.level==='normal'?'active':state.level;return L.divIcon({className:'camera-pin-wrap',html:`<div class="camera-pin ${className}"><svg viewBox="0 0 48 60" width="42" height="53" aria-hidden="true"><path d="M24 1C11.3 1 1 11.3 1 24c0 16.1 23 35 23 35s23-18.9 23-35C47 11.3 36.7 1 24 1Z" fill="${color}" stroke="#efffe7" stroke-width="2"/><circle cx="24" cy="23" r="14" fill="#f6fff0"/><path d="M14 19h3l2-2.5h7l2 2.5h3a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H14a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2Z" fill="${color}"/><circle cx="23.5" cy="24" r="4.5" fill="#f5ffe8"/><circle cx="23.5" cy="24" r="2.5" fill="#203317"/></svg></div>`,iconSize:[42,53],iconAnchor:[21,52],popupAnchor:[0,-48]})};
-    const heatLayer=L.heatLayer([],{radius:48,blur:34,maxZoom:17,max:1,gradient:{0.12:'#72f000',0.72:'#ffd43b',1:'#ff3038'}}).addTo(map);
-    const HeatControl=L.Control.extend({options:{position:'topright'},onAdd(){const div=L.DomUtil.create('div','map-tools');div.innerHTML=`<label>Seuil véhicules caméra <output id="vehicle-threshold">${vehicleThreshold}</output></label><div class="map-legend"><span><i class="state-dot green"></i>Normal</span><span><i class="state-dot yellow"></i>Proche du seuil</span><span><i class="state-dot red"></i>Dépassement / alerte</span></div><small>Seuil réglable dans Flux en direct · Affichage</small>`;L.DomEvent.disableClickPropagation(div);return div}});
+    const iconFile = key => key === "stop" ? "map-stop" : key;
+    function markerAlertIcons(incidents = []) {
+      if (!incidents.length) return "";
+      return `<div class="camera-pin-alerts">${incidents.flatMap(([key, title, count]) =>
+        Array.from({length: Math.min(2, count)}, (_, index) =>
+          `<span title="${title}"><img src="/web/icons/${iconFile(key)}.png?v=zone-icon-swap-1" alt="${title}" width="27" height="27">${index === 1 && count > 2 ? `<b>+${count - 2}</b>` : ""}</span>`)
+      ).join("")}</div>`;
+    }
+    const icon=(state)=>{const colors={alert:'#ff1824',congested:'#ff1824',warning:'#ffd43b',normal:'#72f000',unknown:'#66736a'};const color=colors[state.level]||colors.unknown;const [primary,title]=state.incidents?.[0]||['map-camera','Caméra'];const secondary=(state.incidents||[]).map(([key,label,count],index)=>[key,label,count-(index===0?1:0)]).filter(([, , count])=>count>0);const className=state.level==='normal'?'active':state.level;return L.divIcon({className:'camera-pin-wrap',html:`<div class="camera-pin ${className}"><svg viewBox="0 0 48 60" width="56" height="70" aria-label="${title}"><path d="M24 1C11.3 1 1 11.3 1 24c0 16.1 23 35 23 35s23-18.9 23-35C47 11.3 36.7 1 24 1Z" fill="${color}" stroke="#efffe7" stroke-width="2"/><circle cx="24" cy="23" r="15.5" fill="#f6fff0"/><image href="/web/icons/${iconFile(primary)}.png?v=zone-icon-swap-1" x="10" y="9" width="28" height="28"/></svg>${markerAlertIcons(secondary)}</div>`,iconSize:[56,70],iconAnchor:[28,69],popupAnchor:[0,-65]})};
+    const heatLayer = L.heatLayer([], {
+      radius:64, blur:26, maxZoom:0, max:1, minOpacity:0.2,
+      gradient:{0.05:"#72f000", 0.48:"#72f000", 0.60:"#ffd43b", 0.78:"#ffd43b", 0.96:"#ff1020", 1:"#ff1020"},
+    }).addTo(map);
+    function heatIntensity(vehicles, threshold) {
+      const ratio = vehicles / threshold;
+      if (ratio <= 0) return 0;
+      if (ratio >= 1) return 1;
+      if (ratio >= 0.8) return 0.62 + 0.15 * (ratio - 0.8) / 0.2;
+      return 0.20 + 0.27 * ratio / 0.8;
+    }
+    const OverviewControl = L.Control.extend({
+      options:{position:"bottomleft"},
+      onAdd() {
+        const container = L.DomUtil.create("div", "map-overview");
+        container.setAttribute("aria-label", "Mini-carte de localisation");
+        L.DomEvent.disableClickPropagation(container);
+        L.DomEvent.disableScrollPropagation(container);
+        const overview = L.map(container, {
+          zoomControl:false, attributionControl:false, dragging:false,
+          scrollWheelZoom:false, doubleClickZoom:false, touchZoom:false,
+          boxZoom:false, keyboard:false,
+        });
+        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom:19}).addTo(overview);
+        const footprint = L.rectangle(map.getBounds(), {color:"#2060a5",weight:2,fillOpacity:.16,interactive:false}).addTo(overview);
+        const synchronize = () => {
+          overview.setView(map.getCenter(), Math.max(0,map.getZoom()-4), {animate:false});
+          footprint.setBounds(map.getBounds());
+        };
+        overview.setView(map.getCenter(), Math.max(0,map.getZoom()-4));
+        map.on("moveend zoomend resize", synchronize);
+        requestAnimationFrame(() => { overview.invalidateSize(); synchronize(); });
+        return container;
+      },
+    });
+    map.addControl(new OverviewControl());
+    const HeatControl=L.Control.extend({options:{position:'topright'},onAdd(){const div=L.DomUtil.create('div','map-tools');div.innerHTML=`<label>Seuil véhicules caméra <output id="vehicle-threshold">${vehicleThreshold}</output></label><div class="map-legend"><span><i class="state-dot green"></i>Moins de 80 %</span><span><i class="state-dot yellow"></i>80 à moins de 100 %</span><span><i class="state-dot red"></i>Seuil atteint</span></div><small>Seuil réglable dans Flux en direct · Affichage</small>`;L.DomEvent.disableClickPropagation(div);return div}});
     map.addControl(new HeatControl());
+    function renderIncidentEvidence(incidents = []) {
+      const labels = {stop:"Véhicule immobilisé", warning:"Zone interdite", "zone-approach":"Approche d’une zone interdite", wrong_way:"Contresens", wait:"Attente maximale atteinte",
+        "capacity-frame":"Seuil de congestion atteint", "capacity-zone":"Zone nommée saturée", "capacity-parking":"Parking complet"};
+      return incidents.map(event => {
+        const label = labels[event.kind];
+        if (!label) return "";
+        const href = event.image ? "/api/evidence/" + encodeURIComponent(event.image) : "";
+        const detail = [event.class, event.zone, event.kind === "zone-approach" && Number.isFinite(event.distance_m) ? `≈ ${event.distance_m} m` : "", Number.isFinite(event.capacity) ? `${event.present} / ${event.capacity} véhicules` : ""].filter(Boolean).join(" · ");
+        return `<article class="map-incident">
+          <div><img src="/web/icons/${iconFile(event.kind)}.png?v=zone-icon-swap-1" alt="" width="18" height="18"> <b>${label}</b></div>
+          ${href ? `<a href="${esc(href)}" target="_blank" rel="noopener" aria-label="Ouvrir la capture"><img class="map-incident-image" src="${esc(href)}" alt="${label} · capture de l’infraction" loading="lazy"></a>`
+            : '<small>Capture en préparation</small>'}
+          <small>${esc(detail)}${event.seconds > 0 ? ` · ${Number(event.seconds).toFixed(1)} s` : ""}</small>
+        </article>`;
+      }).join("") || '<small>Aucune infraction active</small>';
+    }
     function popup(camera,active){
       const state=cameraState(camera,active);const isLive=state.level!=='unknown';
       const zoneSummary=isLive?(active.zones||[]).map(zone=>`<div class="popup-meta"><b>${esc(zone.name)}</b>${zone.named!==false?` · occupation ${Number(zone.present)||0}/${Number(zone.capacity)||vehicleThreshold}`:''}${zone.forbidden?` · ZT ${Number(zone.forbidden_count)||0} alerte(s) · seuil ${Number(zone.forbidden_threshold_s)||6}s`:''}</div>`).join(''):'';
-      const metrics=isLive?`<div class="status-pill ${state.level==='alert'||state.level==='congested'?'alert':state.level==='warning'?'warning':'normal'}"><i class="state-dot ${state.level==='alert'||state.level==='congested'?'red':state.level==='warning'?'yellow':'green'}"></i>${esc(state.label)}</div><div class="kv"><span>Véhicules détectés</span><b data-camera-load>${state.vehicles??0} / ${vehicleThreshold}</b><span>Arrêts confirmés</span><b>${active.stops??0}</b><span>Alertes zone interdite</span><b>${active.forbidden_alerts??0}</b><span>Sens inverses</span><b>${active.wrong_way_alerts??0}</b><span>Traitement</span><b>${active.fps??0} FPS · GPU ${active.gpu??0}%</b></div>${zoneSummary?`<div class="rule"></div><b>Seuils par zone</b>${zoneSummary}`:''}<div class="rule"></div><b>Comptage par classe</b><div class="popup-meta" data-camera-classes>${counts(active.classes)}</div>${(active.lines||[]).map(line=>`<div class="popup-meta"><b>${esc(line.name)}</b> · IN ${counts(line.in)} · OUT ${counts(line.out)}</div>`).join('')}<img class="popup-preview" src="/api/frame.mjpg" alt="Flux annoté en direct">`:`<div class="status-pill unknown"><i class="state-dot gray"></i>Aucune donnée récente pour ce flux</div><div class="popup-meta">Caméra enregistrée, mais aucun comptage actuel ne lui est associé.</div>`;
+      const metrics=isLive?`<div class="status-pill ${state.level==='alert'||state.level==='congested'?'alert':state.level==='warning'?'warning':'normal'}"><i class="state-dot ${state.level==='alert'||state.level==='congested'?'red':state.level==='warning'?'yellow':'green'}"></i>${esc(state.label)}</div><div class="kv"><span>Véhicules détectés</span><b data-camera-load>${state.vehicles??0} / ${vehicleThreshold}</b><span>Arrêts confirmés</span><b>${active.stops??0}</b><span>Alertes zone interdite</span><b>${active.forbidden_alerts??0}</b><span>Sens inverses</span><b>${active.wrong_way_alerts??0}</b><span>Traitement</span><b>${active.fps??0} FPS · GPU ${active.gpu??0}%</b></div>${zoneSummary?`<div class="rule"></div><b>Seuils par zone</b>${zoneSummary}`:''}<div class="rule"></div><b>Comptage par classe</b><div class="popup-meta" data-camera-classes>${counts(active.classes)}</div>${(active.lines||[]).map(line=>`<div class="popup-meta"><b>${esc(line.name)}</b> · IN ${counts(line.in)} · OUT ${counts(line.out)}</div>`).join('')}<div class="map-preview-layout">
+        <img class="popup-preview" src="/api/frame.mjpg" alt="Flux annoté en direct">
+        <div class="map-incident-list" data-camera-incidents>${renderIncidentEvidence(active.incidents)}</div>
+      </div>`:`<div class="status-pill unknown"><i class="state-dot gray"></i>Aucune donnée récente pour ce flux</div><div class="popup-meta">Caméra enregistrée, mais aucun comptage actuel ne lui est associé.</div>`;
       const controls=camera.id&&camera.id!=='__active__'?`<button class="delete-button" data-edit-camera="${esc(camera.id)}" title="Modifier cette caméra" aria-label="Modifier cette caméra">✎</button><button class="delete-button" data-delete-camera="${esc(camera.id)}" title="Supprimer cette caméra" aria-label="Supprimer cette caméra">×</button>`:'';
       return `<div class="popup-title">${esc(camera.name||camera.camera||'Caméra')}</div><div class="popup-meta">${esc(camera.place||'')}${camera.latitude!=null?` · ${Number(camera.latitude).toFixed(6)}, ${Number(camera.longitude).toFixed(6)}`:''}</div>${metrics}<div class="popup-buttons"><button class="configure-button" data-select-camera="${esc(camera.id)}">${cameraSvg}Utiliser cette caméra</button><a href="/#recordings" target="_top">Vidéos</a>${controls}</div>`;
     }
@@ -95,13 +183,21 @@
       if(active&&!matches)cameras.push({id:'__active__',name:active.camera||'Caméra active',source:active.source,latitude:active.latitude,longitude:active.longitude,place:active.place});
       list.innerHTML=cameras.length?cameras.map(c=>{const state=cameraState(c,active);const stateClass=state.level==='alert'||state.level==='congested'?'red':state.level==='warning'?'yellow':state.level==='normal'?'green':'gray';const statusText=state.level==='unknown'?'AUCUNE DONNÉE':state.label.toLocaleUpperCase('fr-FR');return `<div class="camera-row" data-id="${esc(c.id)}"><b>${esc(c.name)}</b><div class="muted">${esc(c.place||c.source||'Position enregistrée')}</div><span class="tag"><i class="state-dot ${stateClass}"></i>${esc(statusText)}${state.vehicles===null?'':` · ${state.vehicles}/${vehicleThreshold}`}</span></div>`}).join(''):'<p class="muted">Aucun point caméra. Ajoutez une caméra pour commencer.</p>';
       const heatPoints=[];
-      for(const c of cameras){if(!Number.isFinite(Number(c.latitude))||!Number.isFinite(Number(c.longitude)))continue;const key=String(c.id);const state=cameraState(c,active);let marker=markers.get(key);if(!marker){marker=L.marker([c.latitude,c.longitude],{icon:icon(state)}).addTo(map);markers.set(key,marker)}else{marker.setLatLng([c.latitude,c.longitude]);marker.setIcon(icon(state))}if(!marker.isPopupOpen()){
-        marker.bindPopup(popup(c,active));
+      for(const c of cameras){if(!Number.isFinite(Number(c.latitude))||!Number.isFinite(Number(c.longitude)))continue;const key=String(c.id);const state=cameraState(c,active);let marker=markers.get(key);if(!marker){marker=L.marker([c.latitude,c.longitude],{icon:icon(state)}).addTo(map);marker.trafficIconSignature=JSON.stringify([state.level,state.incidents]);markers.set(key,marker)}else{marker.setLatLng([c.latitude,c.longitude]);const signature=JSON.stringify([state.level,state.incidents]);if(marker.trafficIconSignature!==signature){marker.setIcon(icon(state));marker.trafficIconSignature=signature}}if(!marker.isPopupOpen()){
+        marker.bindPopup(popup(c,active),{maxWidth:540});
       }else{
         const element=marker.getPopup().getElement();
         const load=element?.querySelector('[data-camera-load]');
         const pill=element?.querySelector('.status-pill');
         const classes=element?.querySelector('[data-camera-classes]');
+        const evidence=element?.querySelector('[data-camera-incidents]');
+        if(evidence&&state.vehicles!==null){
+          const content=renderIncidentEvidence(active.incidents);
+          if(evidence.dataset.content!==content){
+            evidence.innerHTML=content;
+            evidence.dataset.content=content;
+          }
+        }
         if(Boolean(load)!==(state.vehicles!==null)){
           marker.setPopupContent(popup(c,active));
         }else if(classes&&state.vehicles!==null){
@@ -116,11 +212,14 @@
           const dot=pill.querySelector('.state-dot');
           if(dot){dot.className=`state-dot ${level==='alert'?'red':level==='warning'?'yellow':'green'}`;pill.replaceChildren(dot,document.createTextNode(state.label));}
         }
-      }if(state.vehicles!==null){const cameraRatio=state.vehicles/vehicleThreshold;const zoneRatio=Math.max(0,...(active?.zones||[]).filter(zone=>zone.named!==false).map(zone=>Number(zone.present||0)/Math.max(1,Number(zone.capacity)||vehicleThreshold)));const ratio=Math.max(cameraRatio,zoneRatio);const intensity=state.alerts>0||ratio>1?1:ratio >= .8 ? .72 + Math.min(.27, (ratio - .8) * 1.35) : ratio * .8875;if(ratio>0||state.alerts>0)heatPoints.push([Number(c.latitude),Number(c.longitude),intensity])}}
+      }if(state.vehicles!==null){
+        const intensity=heatIntensity(state.vehicles,vehicleThreshold);
+        if(intensity>0)heatPoints.push([Number(c.latitude),Number(c.longitude),intensity]);
+      }}
       heatLayer.setLatLngs(heatPoints);
       if(active&&Number.isFinite(Number(active.latitude))&&Number.isFinite(Number(active.longitude))&&!matches){const bounds=cameras.filter(c=>Number.isFinite(Number(c.latitude))).map(c=>[Number(c.latitude),Number(c.longitude)]);if(firstFit&&bounds.length){map.fitBounds(bounds,{padding:[35,35],maxZoom:14});firstFit=false}}
       list.querySelectorAll('.camera-row').forEach(row=>row.onclick=()=>{const marker=markers.get(row.dataset.id);if(marker){map.setView(marker.getLatLng(),16,{animate:true});marker.openPopup()}});
-      const detail=document.getElementById('active-detail');detail.innerHTML=active?`<div class="rule"></div><div class="online"><b>${active.active?'● TRAITEMENT EN COURS':'● SOURCE CHARGÉE'}</b></div><div class="kv"><span>Source</span><b>${esc(active.camera)}</b><span>Véhicules caméra</span><b>${active.vehicles??0} / ${vehicleThreshold}</b><span>Objets, personnes incluses</span><b>${active.objects??active.vehicles??0}</b><span>Classes</span><b>${counts(active.classes)}</b><span>Arrêts confirmés</span><b>${active.stops??0}</b><span>Zones interdites</span><b>${active.forbidden_alerts??0}</b><span>Sens inverses</span><b>${active.wrong_way_alerts??0}</b></div><small>La chaleur représente le flux actif seulement. Les autres caméras restent sans état tant que leur flux n’est pas analysé. Les seuils par zone sont visibles au clic sur sa caméra.</small>`:'<p class="muted">Lancez une source dans Tkinter pour afficher sa frame et ses métriques ici.</p>';
+      const detail=document.getElementById('active-detail');detail.innerHTML=active?`<div class="rule"></div><div class="online"><b>${active.active?'● TRAITEMENT EN COURS':'● SOURCE CHARGÉE'}</b></div><div class="kv"><span>Source</span><b>${esc(active.camera)}</b><span>Véhicules caméra</span><b>${active.vehicles??0} / ${vehicleThreshold}</b><span>Objets, personnes incluses</span><b>${active.objects??active.vehicles??0}</b><span>Classes</span><b>${counts(active.classes)}</b><span>Arrêts confirmés</span><b>${active.stops??0}</b><span>Zones interdites</span><b>${active.forbidden_alerts??0}</b><span>Sens inverses</span><b>${active.wrong_way_alerts??0}</b></div><small>La chaleur compare le nombre de véhicules dans l’image entière au seuil de la caméra active. Les pictogrammes indiquent les alertes et les saturations de zone.</small>`:'<p class="muted">Lancez une source dans Tkinter pour afficher sa frame et ses métriques ici.</p>';
     }
     async function refresh(){try{const response=await fetch('/api/cameras',{cache:'no-store'});render(await response.json());document.getElementById('notice').textContent='Données actualisées · '+new Date().toLocaleTimeString('fr-FR')}catch(e){document.getElementById('notice').textContent='Le service local de caméras est inaccessible.'}}
     function openCameraForm(camera=null){const form=document.getElementById('form-card');const editor=document.getElementById('camera-form');editor.reset();editor.elements.id.value=camera?.id||'';editor.elements.name.value=camera?.name||'';editor.elements.source.value=camera?.source||'';document.getElementById('source-options').value=[...document.getElementById('source-options').options].some(option=>option.value===camera?.source)?camera?.source||'':'';editor.elements.latitude.value=camera?.latitude??'';editor.elements.longitude.value=camera?.longitude??'';document.getElementById('form-title').textContent=camera?'Modifier la caméra':'Enregistrer un point caméra';document.getElementById('form-submit').textContent=camera?'Enregistrer les modifications':'Enregistrer le point';form.hidden=false;form.scrollIntoView({behavior:'smooth',block:'nearest'});if(!camera)editor.elements.name.focus()}

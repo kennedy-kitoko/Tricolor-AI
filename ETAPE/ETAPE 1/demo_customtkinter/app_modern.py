@@ -53,7 +53,7 @@ class ModernDemo(Demo):
         self.grid_rowconfigure(1, weight=1)
         self.config_entries = []
         self.show_detection_labels = ctk.BooleanVar(value=self.safe_control_values().show_detection_labels)
-        self.annotation_palette = ctk.StringVar(value="rouge" if self.annotation_red.get() else "vert")
+        self.annotation_palette = ctk.StringVar(value=self.read_control_config().annotation_palette or ("rouge" if self.annotation_red.get() else "vert"))
         self.per_class_no_zone_annotations = True
         self.modern_line_labels = True
         self._selected_zone_original = None
@@ -328,7 +328,7 @@ class ModernDemo(Demo):
         self._label(actions, "Style", 10, color=SUBTEXT).grid(row=0, column=1, padx=(0, 3))
         ctk.CTkOptionMenu(
             actions, variable=self.annotation_style,
-            values=["Actuelle", "Boîtes", "Boîtes arrondies", "Points", "Triangles", "Carte de chaleur"],
+            values=["Aucun", "Actuelle", "Boîtes", "Boîtes arrondies", "Ellipses", "Points", "Triangles", "Icônes", "Carte de chaleur"],
             width=145, height=32, corner_radius=6, fg_color=PANEL,
             button_color=ACCENT_HOVER, button_hover_color=ACCENT, font=(FONT, 10),
         ).grid(row=0, column=2, padx=3, sticky="e")
@@ -528,7 +528,7 @@ class ModernDemo(Demo):
         self._label(scroll, "Style d’annotation", 14, "bold").pack(anchor="w", padx=4, pady=(14, 4))
         self.annotation_menu = ctk.CTkOptionMenu(
             scroll, variable=self.annotation_style,
-            values=["Actuelle", "Boîtes", "Boîtes arrondies", "Points", "Triangles", "Carte de chaleur"],
+            values=["Aucun", "Actuelle", "Boîtes", "Boîtes arrondies", "Ellipses", "Points", "Triangles", "Icônes", "Carte de chaleur"],
             fg_color=PANEL_ALT, button_color=ACCENT_HOVER, button_hover_color=ACCENT,
             corner_radius=9, height=36,
         )
@@ -792,6 +792,40 @@ class ModernDemo(Demo):
         self.camera_location_var.set(str(place).strip()[:150])
         self._save_camera_location()
 
+    def map_capacity_evidence(self, vehicles: int, threshold: int, zones: list[dict]) -> list[dict]:
+        """Keep one annotated frame for each currently saturated scope."""
+        key = str(self.source or "")
+        if getattr(self, "_capacity_evidence_source", None) != key:
+            self._capacity_evidence_source = key
+            self._capacity_evidence = {}
+        saturated = {}
+        if vehicles >= threshold:
+            saturated[("capacity-frame", "Image entière")] = (vehicles, threshold)
+        for zone in zones:
+            if (zone.get("named") or zone.get("parking")) and zone["present"] >= zone["capacity"]:
+                kind = "capacity-parking" if zone.get("parking") else "capacity-zone"
+                saturated[(kind, zone["name"])] = (zone["present"], zone["capacity"])
+        self._capacity_evidence = {
+            scope: filename for scope, filename in self._capacity_evidence.items() if scope in saturated
+        }
+        pending = saturated.keys() - self._capacity_evidence.keys()
+        if pending and self.running and self.frame is not None:
+            directory = Path(os.environ.get("TRICOLOR_EXPORT_DIR", "/exports")) / "alertes"
+            filename = f"congestion_{time.time_ns()}.jpg"
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+                frame = self.render_zones(self.frame.copy())
+                if backend.cv2.imwrite(str(directory / filename), frame):
+                    for scope in pending:
+                        self._capacity_evidence[scope] = filename
+            except (OSError, backend.cv2.error):
+                backend.LOGGER.exception("Capture de congestion indisponible")
+        return [
+            {"kind": kind, "zone": name, "image": self._capacity_evidence.get((kind, name)),
+             "present": present, "capacity": capacity}
+            for (kind, name), (present, capacity) in saturated.items()
+        ]
+
     def _publish_map_snapshot(self):
         """Publish only the latest annotated frame and aggregate metrics for the map page."""
         now = time.monotonic()
@@ -848,6 +882,13 @@ class ModernDemo(Demo):
                 }
                 for name, metrics in self.custom_zone_metrics.items()
             ]
+            zone_metrics.extend({
+                "name": name,
+                "parking": True,
+                "named": False,
+                "present": len(self.parking_active.get(name, {})),
+                "capacity": self.parking_capacity(name),
+            } for name in sorted(self.parking_zones))
             place = self.camera_location_var.get().strip()
             if " · GPS " in place:
                 place = place.split(" · GPS ", 1)[0]
@@ -856,6 +897,33 @@ class ModernDemo(Demo):
                 longitude = float(self.map_lon_var.get().replace(",", "."))
             except (ValueError, AttributeError):
                 latitude, longitude = -4.325, 15.322
+            incidents = []
+            for kind, events in (
+                ("stop", self.stationary_alerts),
+                ("warning", self.forbidden_zone_alerts),
+                ("wrong_way", self.line_wrong_way_alerts),
+                ("wait", self.zone_wait_alerts),
+            ):
+                for key, event in events.items():
+                    event_key = str(event.get("event_key", key))
+                    incidents.append({
+                        "id": event_key,
+                        "kind": "zone-approach" if event.get("type") == "APPROCHE ZONE INTERDITE" else kind,
+                        "zone": str(event.get("zone") or event.get("line") or ""),
+                        "class": str(event.get("class") or ""),
+                        "seconds": round(float(event.get("seconds") or 0), 1),
+                        "timestamp": event.get("timestamp"),
+                        "distance_m": event.get("distance_m"),
+                        "distance_threshold_px": event.get("distance_threshold_px"),
+                        "image": event.get("image_file") or self.event_snapshot_files.get(event_key),
+                    })
+            vehicles = sum(count for name, count in class_counts.items()
+                           if backend.canonical_class_name(name) in backend.VEHICLES)
+            capacity_events = self.map_capacity_evidence(
+                vehicles, int(config.camera_vehicle_threshold), zone_metrics
+            )
+            self.latest_capacity_events = (str(self.source or ""), capacity_events)
+            incidents.extend(capacity_events)
             payload = {
                 "camera": Path(str(self.source or "Caméra active")).name,
                 "source": str(self.source or ""),
@@ -865,15 +933,15 @@ class ModernDemo(Demo):
                 "active": bool(self.running),
                 "updated_at": time.time(),
                 "camera_vehicle_threshold": int(config.camera_vehicle_threshold),
-                "vehicles": sum(
-                    count for class_name, count in class_counts.items()
-                    if class_name not in {"person", "personne"}
-                ),
+                "vehicles": vehicles,
                 "objects": int(len(tracked)) if tracked is not None else 0,
                 "classes": class_counts,
                 "stops": int(len(self.stationary_alerts)),
-                "forbidden_alerts": int(len(self.forbidden_zone_alerts)),
+                "forbidden_alerts": sum(event.get("type") != "APPROCHE ZONE INTERDITE" for event in self.forbidden_zone_alerts.values()),
+                "forbidden_approaches": sum(event.get("type") == "APPROCHE ZONE INTERDITE" for event in self.forbidden_zone_alerts.values()),
                 "wrong_way_alerts": int(len(self.line_wrong_way_alerts)),
+                "zone_wait_alerts": len(self.zone_wait_alerts),
+                "incidents": incidents,
                 "fps": round(float(self.processing_fps), 1),
                 "gpu": int(self.gpu_util),
                 "speeds_kmh": speeds,
@@ -1662,35 +1730,53 @@ class ModernDemo(Demo):
 
     # ── Modern-only per-class annotation palettes and global theme ────
     def _accent_hex(self):
-        return {"vert": "#39e600", "rouge": "#ff1f2d", "violet": "#bd4dff"}.get(self.annotation_palette.get(), "#39e600")
+        return {"vert": backend.TRAFFIC_GREEN, "rouge": "#ff1f2d", "violet": "#bd4dff", "jaune": "#ffd400", "bleu": "#168cff"}.get(self.annotation_palette.get(), backend.TRAFFIC_GREEN)
 
     def _accent_hover_hex(self):
-        return {"vert": "#2cb800", "rouge": "#d10f20", "violet": "#8f2bdb"}.get(self.annotation_palette.get(), "#2cb800")
+        return {"vert": "#2cb800", "rouge": "#d10f20", "violet": "#8f2bdb", "jaune": "#d4ae00", "bleu": "#0869d6"}.get(self.annotation_palette.get(), "#2cb800")
 
     def apply_annotation_colors(self):
         car_color = self._accent_hex()
         colors = {"car": car_color, "truck": "#facc15", "motorcycle": "#f97316",
                   "motorbike": "#f97316", "bike": "#f97316", "person": "#3b82f6", "bus": "#a855f7"}
+        ratio = self.marker_size_percent / 100
+        thickness = max(1, round(4 * ratio))
+        radius = max(1, round(8 * ratio))
+        outline = max(1, round(2 * ratio))
+        triangle = max(1, round(22 * ratio))
+        corner = max(1, round(30 * ratio))
+        self.class_icons = backend.TrafficIconAnnotator(size=max(1, round(32 * ratio)))
+        self.origin_annotators = {}
+        for direction, value in COLORS.items():
+            color = sv.Color.from_hex(value)
+            self.origin_annotators[direction] = {
+                "Triangles": sv.TriangleAnnotator(color=color, base=triangle, height=triangle, outline_thickness=outline),
+                "Points": sv.DotAnnotator(color=color, radius=radius, outline_thickness=outline),
+                "Boîtes": sv.BoxAnnotator(color=color, thickness=thickness),
+                "Boîtes arrondies": sv.RoundBoxAnnotator(color=color, thickness=thickness),
+                "Ellipses": sv.EllipseAnnotator(color=color, thickness=thickness),
+                "Actuelle": sv.BoxCornerAnnotator(color=color, thickness=thickness, corner_length=corner),
+            }
         self.class_annotation_colors = colors
         names = tuple(colors)
         self.box_annotators = {
-            mode: {name: (sv.DotAnnotator(color=sv.Color.from_hex(color), radius=8, outline_thickness=2)
-                          if mode == "Points" else factory(color=sv.Color.from_hex(color), thickness=4))
+            mode: {name: (sv.DotAnnotator(color=sv.Color.from_hex(color), radius=radius, outline_thickness=outline)
+                          if mode == "Points" else factory(color=sv.Color.from_hex(color), thickness=thickness))
                    for name, color in colors.items()}
-            for mode, factory in (("Boîtes", sv.BoxAnnotator), ("Boîtes arrondies", sv.RoundBoxAnnotator),
+            for mode, factory in (("Boîtes", sv.BoxAnnotator), ("Boîtes arrondies", sv.RoundBoxAnnotator), ("Ellipses", sv.EllipseAnnotator),
                                   ("Points", sv.DotAnnotator))
         }
         self.no_zone_class_box_annotators = {
-            mode: {name: (sv.DotAnnotator(color=sv.Color.from_hex(color), radius=8, outline_thickness=2)
-                          if mode == "Points" else factory(color=sv.Color.from_hex(color), thickness=4))
+            mode: {name: (sv.DotAnnotator(color=sv.Color.from_hex(color), radius=radius, outline_thickness=outline)
+                          if mode == "Points" else factory(color=sv.Color.from_hex(color), thickness=thickness))
                    for name, color in colors.items()}
-            for mode, factory in (("Boîtes", sv.BoxAnnotator), ("Boîtes arrondies", sv.RoundBoxAnnotator),
+            for mode, factory in (("Boîtes", sv.BoxAnnotator), ("Boîtes arrondies", sv.RoundBoxAnnotator), ("Ellipses", sv.EllipseAnnotator),
                                   ("Points", sv.DotAnnotator))
         }
         self.no_zone_box_annotators = {
-            mode: factory(color=sv.Color.from_hex(car_color), thickness=4) if mode != "Points"
-            else sv.DotAnnotator(color=sv.Color.from_hex(car_color), radius=8, outline_thickness=2)
-            for mode, factory in (("Boîtes", sv.BoxAnnotator), ("Boîtes arrondies", sv.RoundBoxAnnotator),
+            mode: factory(color=sv.Color.from_hex(car_color), thickness=thickness) if mode != "Points"
+            else sv.DotAnnotator(color=sv.Color.from_hex(car_color), radius=radius, outline_thickness=outline)
+            for mode, factory in (("Boîtes", sv.BoxAnnotator), ("Boîtes arrondies", sv.RoundBoxAnnotator), ("Ellipses", sv.EllipseAnnotator),
                                   ("Points", sv.DotAnnotator))
         }
         self.no_zone_label_annotator = sv.LabelAnnotator(color=sv.Color.from_hex(car_color), text_color=sv.Color.WHITE,
@@ -1699,23 +1785,23 @@ class ModernDemo(Demo):
             text_scale=0.68, text_thickness=2, text_padding=5, text_position=sv.Position.CENTER)
             for name, color in colors.items()}
         self.triangle_class_annotators = {
-            "person": sv.TriangleAnnotator(color=sv.Color.from_hex(colors["person"]), base=22, height=22, outline_thickness=2),
-            "motorcycle": sv.TriangleAnnotator(color=sv.Color.from_hex(colors["motorcycle"]), base=22, height=22, outline_thickness=2),
-            "vehicle": sv.TriangleAnnotator(color=sv.Color.from_hex(car_color), base=22, height=22, outline_thickness=2),
+            "person": sv.TriangleAnnotator(color=sv.Color.from_hex(colors["person"]), base=triangle, height=triangle, outline_thickness=outline),
+            "motorcycle": sv.TriangleAnnotator(color=sv.Color.from_hex(colors["motorcycle"]), base=triangle, height=triangle, outline_thickness=outline),
+            "vehicle": sv.TriangleAnnotator(color=sv.Color.from_hex(car_color), base=triangle, height=triangle, outline_thickness=outline),
         }
-        self.triangle_annotator = sv.TriangleAnnotator(color=sv.Color.from_hex(car_color), base=22, height=22, outline_thickness=2)
-        self.unknown_corner_annotator = sv.BoxCornerAnnotator(color=sv.Color.from_hex(car_color), thickness=4, corner_length=30)
+        self.triangle_annotator = sv.TriangleAnnotator(color=sv.Color.from_hex(car_color), base=triangle, height=triangle, outline_thickness=outline)
+        self.unknown_corner_annotator = sv.BoxCornerAnnotator(color=sv.Color.from_hex(car_color), thickness=thickness, corner_length=corner)
         self.trace_annotator = sv.TraceAnnotator(color=sv.Color.from_hex(car_color), position=sv.Position.CENTER,
             trace_length=50, thickness=3, color_lookup=sv.ColorLookup.CLASS)
         self.corner_annotators = {direction: sv.BoxCornerAnnotator(
             color=sv.Color.from_hex(car_color if self.annotation_red.get() else COLORS[direction]),
-            thickness=4, corner_length=30) for direction in DIRECTIONS}
+            thickness=thickness, corner_length=corner) for direction in DIRECTIONS}
         self.no_zone_class_corner_annotators = {
-            name: sv.BoxCornerAnnotator(color=sv.Color.from_hex(color), thickness=4, corner_length=30)
+            name: sv.BoxCornerAnnotator(color=sv.Color.from_hex(color), thickness=thickness, corner_length=corner)
             for name, color in colors.items()
         }
         self.no_zone_class_triangle_annotators = {
-            name: sv.TriangleAnnotator(color=sv.Color.from_hex(color), base=22, height=22, outline_thickness=2)
+            name: sv.TriangleAnnotator(color=sv.Color.from_hex(color), base=triangle, height=triangle, outline_thickness=outline)
             for name, color in colors.items()
         }
         self.base_class_annotation_colors = dict(colors)
@@ -1788,12 +1874,12 @@ class ModernDemo(Demo):
                     pass
 
     def toggle_annotation_color(self):
-        choices = ["vert", "rouge", "violet"]
+        choices = ["vert", "rouge", "violet", "jaune", "bleu"]
         current = self.annotation_palette.get()
         self.annotation_palette.set(choices[(choices.index(current) + 1) % len(choices)])
         self.annotation_red.set(self.annotation_palette.get() == "rouge")
         self.apply_annotation_colors()
-        color_name = {"vert": "vert vif", "rouge": "rouge vif", "violet": "violet vif"}[self.annotation_palette.get()]
+        color_name = {"vert": "vert vif", "rouge": "rouge vif", "violet": "violet vif", "jaune": "jaune vif", "bleu": "bleu vif"}[self.annotation_palette.get()]
         self.annotation_color_text.set(f"Couleur : {color_name}")
         self.save_control_config()
         self.status.set(f"Thème global, zones et couleur de voiture : {color_name}.")
@@ -1801,20 +1887,22 @@ class ModernDemo(Demo):
     def render_zones(self, image):
         accent = self._accent_hex()
         bgr_accent = tuple(int(accent[i:i+2], 16) for i in (5, 3, 1))
+        stopped_zones = {alert.get("zone") for alert in self.stationary_alerts.values()}
         for name, points in self.custom_zones.items():
             if len(points) < 3:
                 continue
             polygon = np.asarray(points, dtype=np.int32)
             cv2 = backend.cv2
             forbidden = name in self.forbidden_zone_names
-            zone_color = (30, 30, 245) if forbidden else bgr_accent
+            parking = name in self.parking_zones
+            zone_color = self.parking_outline_color(name) if parking else (30, 30, 245) if forbidden or name in stopped_zones else bgr_accent
             cv2.polylines(image, [polygon], True, zone_color, 3, cv2.LINE_AA)
             start_x, start_y = map(int, polygon[0])
             named = name in self.named_zone_names
-            if forbidden and named:
-                label = f"{name} · ZT"
-            elif forbidden and not name.upper().startswith("ZT"):
-                label = f"ZT · {name}"
+            if parking:
+                label = f"P {name} {len(self.parking_active.get(name, {}))}/{self.parking_capacity(name)}"
+            elif forbidden:
+                label = f"ZR - {name}" if not name.upper().startswith("ZR") else name
             else:
                 label = name
             label_origin = (max(5, start_x + 7), max(22, start_y - 8))
@@ -1838,7 +1926,7 @@ class ModernDemo(Demo):
                     continue
                 polygon = np.asarray(points, dtype=np.int32)
                 overlay = image.copy()
-                color = backend.BGR[direction]
+                color = (30, 30, 245) if f"Voie {direction} · {role}" in (stopped_zones | self.forbidden_zone_names) else backend.BGR[direction]
                 backend.cv2.fillPoly(overlay, [polygon], color)
                 alpha = 0.13 if role == "in" else 0.07
                 image = backend.cv2.addWeighted(overlay, alpha, image, 1 - alpha, 0)
@@ -1847,6 +1935,9 @@ class ModernDemo(Demo):
                 cv2 = backend.cv2
                 x, y = max(5, x + 6), max(22, y + 19)
                 label = f"{direction} {role.upper()}"
+                if f"Voie {direction} · {role}" in self.forbidden_zone_names:
+                    label = f"ZR - {label}"
+                    color = (30, 30, 245)
                 cv2.putText(image, label, (x, y), cv2.FONT_HERSHEY_SIMPLEX, .64, (20, 20, 20), 4, cv2.LINE_AA)
                 cv2.putText(image, label, (x, y), cv2.FONT_HERSHEY_SIMPLEX, .64, color, 2, cv2.LINE_AA)
                 if role == "out":

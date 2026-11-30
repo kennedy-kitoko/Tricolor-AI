@@ -11,7 +11,8 @@ RUN apt-get update \
        xvfb x11-utils x11vnc fluxbox novnc websockify ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
-COPY app.py zones_boulevard.json zones_videotraffic.json ./
+COPY app.py traffic_models.py traffic_capture.py traffic_api_models.py zones_boulevard.json zones_videotraffic.json ./
+COPY web/icons/ ./web/icons/
 COPY start_tk_vnc.sh /usr/local/bin/start_tk_vnc.sh
 RUN chmod +x /usr/local/bin/start_tk_vnc.sh
 

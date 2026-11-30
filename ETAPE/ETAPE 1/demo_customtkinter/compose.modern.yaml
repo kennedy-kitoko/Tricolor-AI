@@ -43,6 +43,9 @@ services:
       - "$USERPROFILE/Desktop:/host/Desktop:ro"
       - ./app_modern.py:/app/app_modern.py:ro
       - ./app.py:/app/app.py:ro
+      - ./traffic_models.py:/app/traffic_models.py:ro
+      - ./traffic_capture.py:/app/traffic_capture.py:ro
+      - ./traffic_api_models.py:/app/traffic_api_models.py:ro
       - ./recordings_server.py:/app/recordings_server.py:ro
       - ./camera_map.html:/app/camera_map.html:ro
       - ./web_server.py:/app/web_server.py:ro

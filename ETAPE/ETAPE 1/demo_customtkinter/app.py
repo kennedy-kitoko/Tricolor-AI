@@ -8,33 +8,30 @@ import queue
 import shutil
 import threading
 import time
-import ctypes
 from collections import Counter, defaultdict, deque
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 from tkinter import Canvas, filedialog, messagebox, ttk
-from typing import Any, Literal
 
 import cv2
 import customtkinter as ctk
 import numpy as np
 import requests
 from PIL import Image, ImageTk
-from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ultralytics import YOLO
 import torch
 import supervision as sv
 
+from traffic_capture import CAMERA_PREFIX, VIDEO_EXTENSIONS, discover_camera_sources, open_video_capture
+from traffic_models import (
+    AdaptiveConfig, DIRECTIONS, LineMetrics, NO_ZONES, ProcessingReport, SourceSpec,
+    ZoneMetrics, ZoneProfile, ZoneWaitAlert, approach_polygons,
+)
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 LOGGER = logging.getLogger("tricolorai")
 
-try:
-    import PyNvVideoCodec as nvc
-except Exception:
-    nvc = None
-
-DIRECTIONS = ("N", "S", "E", "O")
 COLORS = {"N": "#E6194B", "S": "#3CB44B", "E": "#FFE119", "O": "#3C76D1"}
 BGR = {k: tuple(int(v[i:i+2], 16) for i in (5,3,1)) for k,v in COLORS.items()}
 # Classes conservées pour l'affichage et le suivi.  Les modèles entraînés
@@ -51,10 +48,7 @@ def canonical_class_name(value: object) -> str:
     name = str(value).lower().strip()
     return CLASS_NAME_ALIASES.get(name, name)
 VEHICLES = {"car", "truck", "bus", "motorcycle", "motorbike", "bike"}
-NO_ZONES = "Sans zones"
-VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".ts"}
-CAMERA_PREFIX = "Caméra USB "
-TRAFFIC_GREEN = "#00E838"
+TRAFFIC_GREEN = "#72F000"
 TRAFFIC_RED = "#FF1010"
 UI = {
     "header": "#062e24",
@@ -70,114 +64,6 @@ UI = {
     "purple": "#047857",
     "muted": "#28594a",
 }
-
-
-class ZoneMetrics(BaseModel):
-    """État validé et réutilisable d'une zone d'entrée."""
-
-    model_config = ConfigDict(validate_assignment=True)
-    direction: Literal["N", "S", "E", "O"]
-    vehicle_count: int = Field(default=0, ge=0)
-    average_wait_seconds: float = Field(default=0.0, ge=0.0)
-    max_dwell_seconds: float = Field(default=0.0, ge=0.0)
-    exited_vehicles: int = Field(default=0, ge=0)
-
-    def reset(self) -> None:
-        self.vehicle_count = 0
-        self.average_wait_seconds = 0.0
-        self.max_dwell_seconds = 0.0
-        self.exited_vehicles = 0
-
-
-class LineMetrics(BaseModel):
-    """Passages entrants et sortants d'une ligne, séparés par classe."""
-
-    model_config = ConfigDict(validate_assignment=True)
-    name: str = Field(min_length=1)
-    incoming: dict[str, int] = Field(default_factory=dict)
-    outgoing: dict[str, int] = Field(default_factory=dict)
-
-
-class SpeedCalibration(BaseModel):
-    """Calibration de perspective d’une surface plane mesurée en mètres."""
-
-    source_points: tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]]
-    width_m: float = Field(gt=0, allow_inf_nan=False)
-    length_m: float = Field(gt=0, allow_inf_nan=False)
-
-
-def approach_polygons(zones):
-    return {
-        f"Voie {direction} · {role}": points
-        for direction, roles in zones.items()
-        for role, points in roles.items()
-        if len(points) >= 3
-    }
-
-
-class ZoneProfile(BaseModel):
-    """Format validé d'un fichier zones_*.json."""
-
-    model_config = ConfigDict(extra="forbid")
-    size: tuple[int, int]
-    zones: dict[str, dict[str, list[tuple[float, float]]]] = Field(default_factory=dict)
-    custom_zones: dict[str, list[tuple[float, float]]] = Field(default_factory=dict)
-    custom_zone_classes: dict[str, list[str]] = Field(default_factory=dict)
-    forbidden_zone_classes: dict[str, list[str]] = Field(default_factory=dict)
-    forbidden_zones: set[str] = Field(default_factory=set)
-    named_zones: set[str] = Field(default_factory=set)
-    stationary_thresholds: dict[str, float] = Field(default_factory=dict)
-    zone_vehicle_thresholds: dict[str, int] = Field(default_factory=dict)
-    forbidden_thresholds: dict[str, float] = Field(default_factory=dict)
-    count_lines: dict[str, tuple[tuple[float, float], tuple[float, float]]] = Field(default_factory=dict)
-    count_line_directions: dict[str, Literal["in", "out"]] = Field(default_factory=dict)
-    wrong_way_lines: set[str] = Field(default_factory=set)
-    speed_calibration: SpeedCalibration | None = None
-    source_name: str | None = Field(default=None, max_length=240)
-
-    @model_validator(mode="after")
-    def validate_profile(self):
-        if self.size[0] <= 0 or self.size[1] <= 0:
-            raise ValueError("La résolution du profil de zones doit être positive.")
-        # A profile can describe a full 4-way intersection, a few approach
-        # polygons, only custom zones, or only counting lines. Normalize all
-        # these formats to the same internal shape without requiring empty
-        # native intersection polygons in a line/zone-only JSON.
-        self.zones = {
-            direction: {
-                role: list(self.zones.get(direction, {}).get(role, []))
-                for role in ("in", "out")
-            }
-            for direction in DIRECTIONS
-        }
-        for direction in DIRECTIONS:
-            for role in ("in", "out"):
-                points = self.zones[direction].get(role)
-                if points is None:
-                    raise ValueError(f"Zone {direction}/{role} absente du profil.")
-                if points and len(points) < 3:
-                    raise ValueError(f"Zone {direction}/{role} : au moins 3 sommets requis.")
-        rule_names = set(self.custom_zones) | set(approach_polygons(self.zones))
-        unknown_forbidden_zones = (self.forbidden_zones | self.named_zones) - rule_names
-        if unknown_forbidden_zones:
-            raise ValueError(f"Zones interdites sans polygone : {', '.join(sorted(unknown_forbidden_zones))}.")
-        if any(not name.strip() or len(points) != 2 for name, points in self.count_lines.items()):
-            raise ValueError("Chaque ligne nommée doit avoir un nom et deux points.")
-        if set(self.count_line_directions) - set(self.count_lines):
-            raise ValueError("Le sens attendu référence une ligne absente du profil.")
-        if self.wrong_way_lines - set(self.count_lines):
-            raise ValueError("L’alerte de sens inverse référence une ligne absente du profil.")
-        if any(not name.strip() or not math.isfinite(seconds) or seconds <= 0
-               for name, seconds in self.stationary_thresholds.items()):
-            raise ValueError("Le seuil d’immobilité doit être positif pour chaque zone.")
-        if any(not name.strip() or threshold < 1 for name, threshold in self.zone_vehicle_thresholds.items()):
-            raise ValueError("Le seuil de véhicules doit être au moins égal à 1 pour chaque zone nommée.")
-        if any(not name.strip() or not math.isfinite(seconds) or seconds <= 0
-               for name, seconds in self.forbidden_thresholds.items()):
-            raise ValueError("Le délai de présence interdite doit être positif pour chaque zone.")
-        if (set(self.stationary_thresholds) | set(self.zone_vehicle_thresholds) | set(self.forbidden_thresholds)) - rule_names:
-            raise ValueError("Un seuil référence une zone absente du profil.")
-        return self
 
 
 def occupancy_ratio(zone_mask: np.ndarray, detections: sv.Detections) -> float:
@@ -197,213 +83,45 @@ def occupancy_ratio(zone_mask: np.ndarray, detections: sv.Detections) -> float:
     return float(np.count_nonzero(covered & zone_mask) / zone_pixels)
 
 
-class AdaptiveConfig(BaseModel):
-    """Paramètres validés du protocole adaptatif."""
+class TrafficIconAnnotator:
+    """Render bundled PNG icons on both current and legacy Supervision versions."""
 
-    max_vehicles: int = Field(default=10, ge=1)
-    camera_vehicle_threshold: int = Field(default=20, ge=1, le=10000)
-    max_wait: float = Field(default=60.0, ge=0.0)
-    min_green: float = Field(default=15.0, ge=0.0)
-    max_green: float = Field(default=60.0, ge=0.0)
-    yellow_time: float = Field(default=5.0, ge=0.0)
-    all_red_time: float = Field(default=2.0, ge=0.0)
-    phase_green_times: dict[str, float] = Field(default_factory=lambda: {"ETWT": 20.0, "NTST": 20.0, "ELWL": 10.0, "NLSL": 10.0})
-    telegram_alerts_enabled: bool = True
-    telegram_reminder_interval: int = Field(default=20, ge=5, le=3600)
-    stationary_alert_delay: float = Field(default=6.0, ge=1.0, le=3600.0)
-    camera_stop_alerts_enabled: bool = True
-    camera_location: str = Field(default="", max_length=160)
-    confidence_threshold: float = Field(default=0.15, ge=0.01, le=1.0)
-    selected_classes: list[str] = Field(default_factory=lambda: ["car", "truck", "motorcycle", "person", "bus"])
-    annotation_style: str = "Actuelle"
-    annotation_red: bool = False
-    show_detection_labels: bool = True
-    show_traces: bool = True
-    show_speed_labels: bool = False
-    crop_click_enabled: bool = False
-    person_blur_by_source: dict[str, bool] = Field(default_factory=dict)
+    def __init__(self, size: int = 32):
+        self.size = size
+        self.directory = Path(__file__).resolve().parent / "web" / "icons"
+        factory = getattr(sv, "IconAnnotator", None)
+        self.annotator = factory(icon_resolution_wh=(size, size)) if factory else None
+        self.images: dict[str, np.ndarray] = {}
 
-    @model_validator(mode="after")
-    def validate_green_window(self):
-        if self.min_green > self.max_green:
-            raise ValueError("Le vert minimum ne peut pas dépasser le vert maximum.")
-        expected = {"ETWT", "NTST", "ELWL", "NLSL"}
-        if set(self.phase_green_times) != expected or any(not 1 <= float(value) <= 300 for value in self.phase_green_times.values()):
-            raise ValueError("Définissez une durée de vert de 1 à 300 secondes pour chacune des quatre phases.")
-        return self
-
-
-class LinePassage(BaseModel):
-    line: str
-    vehicle_class: str
-    track_id: int | None = None
-    direction: Literal["in", "out"]
-    elapsed_seconds: float = Field(ge=0)
-    wrong_way: bool
-
-
-class ProcessingReport(BaseModel):
-    """Versioned, validated report for one completed video analysis."""
-
-    model_config = ConfigDict(extra="forbid")
-    schema_version: Literal[1] = 1
-    source: str
-    zone_profile: str
-    camera_location: str
-    started_at: str | None
-    completed_at: str
-    duration_seconds: float = Field(ge=0)
-    processed_frames: int = Field(ge=0)
-    camera_metrics: dict[str, Any]
-    class_detection_frames: dict[str, int]
-    line_passages: list[LinePassage] | None = None
-    lines: dict[str, dict[str, Any]]
-    zones: list[dict[str, Any]]
-    events: list[dict[str, Any]]
-    summary: dict[str, Any]
-
-
-class SourceSpec(BaseModel):
-    """Source d'acquisition validée : fichier, URL ou caméra USB."""
-
-    kind: Literal["file", "url", "camera"]
-    value: str
-
-    @model_validator(mode="after")
-    def validate_source(self):
-        if not self.value.strip():
-            raise ValueError("La source ne peut pas être vide.")
-        return self
-
-
-class NvdecCapture:
-    """Adaptateur compatible OpenCV utilisant le décodeur matériel NVIDIA NVDEC."""
-
-    def __init__(self, path: str):
-        if nvc is None:
-            raise RuntimeError("PyNvVideoCodec n'est pas disponible.")
-        self.decoder = nvc.SimpleDecoder(
-            path,
-            gpu_id=0,
-            use_device_memory=False,
-            output_color_type=nvc.OutputColorType.RGB,
-        )
-        self.metadata = self.decoder.get_stream_metadata()
-        self.position = 0
-        self.rotate_clockwise = (
-            os.environ.get("TRICOLOR_ROTATE", "").lower() == "clockwise"
-            and Path(path).name.lower() == "video2.mp4"
-        )
-
-    def read(self):
-        if self.position >= len(self.decoder):
-            return False, None
-        try:
-            decoded = self.decoder[self.position]
-            self.position += 1
-            plane = decoded.cuda()[0]
-            size = int(np.prod(decoded.shape))
-            buffer = (ctypes.c_uint8 * size).from_address(plane.data)
-            rgb = np.ctypeslib.as_array(buffer).reshape(decoded.shape)
-            bgr = rgb[:, :, ::-1].copy()
-            if self.rotate_clockwise:
-                bgr = cv2.rotate(bgr, cv2.ROTATE_90_CLOCKWISE)
-            return True, bgr
-        except Exception:
-            return False, None
-
-    def get(self, prop):
-        values = {
-            cv2.CAP_PROP_FPS: float(self.metadata.average_fps),
-            cv2.CAP_PROP_FRAME_COUNT: float(self.metadata.num_frames),
-            cv2.CAP_PROP_FRAME_WIDTH: float(self.metadata.height if self.rotate_clockwise else self.metadata.width),
-            cv2.CAP_PROP_FRAME_HEIGHT: float(self.metadata.width if self.rotate_clockwise else self.metadata.height),
-            cv2.CAP_PROP_POS_FRAMES: float(self.position),
-        }
-        return values.get(prop, 0.0)
-
-    def set(self, prop, value):
-        if prop == cv2.CAP_PROP_POS_FRAMES:
-            self.position = max(0, min(int(value), len(self.decoder)))
-            return True
-        return False
-
-    def release(self):
-        self.decoder = None
-
-
-class StillImageCapture:
-    """Adaptateur d'image fixe compatible avec l'interface VideoCapture."""
-
-    def __init__(self, path: str):
-        self.frame = cv2.imread(path)
-        self.position = 0
-
-    def read(self):
-        if self.frame is None:
-            return False, None
-        self.position += 1
-        return True, self.frame.copy()
-
-    def get(self, prop):
-        if self.frame is None:
-            return 0.0
-        height, width = self.frame.shape[:2]
-        return {
-            cv2.CAP_PROP_FPS: 1.0,
-            cv2.CAP_PROP_FRAME_COUNT: 1.0,
-            cv2.CAP_PROP_FRAME_WIDTH: float(width),
-            cv2.CAP_PROP_FRAME_HEIGHT: float(height),
-            cv2.CAP_PROP_POS_FRAMES: float(self.position),
-        }.get(prop, 0.0)
-
-    def set(self, prop, value):
-        if prop == cv2.CAP_PROP_POS_FRAMES:
-            self.position = int(value)
-            return True
-        return False
-
-    def release(self):
-        self.frame = None
-
-
-def discover_camera_sources(max_index: int = 8) -> list[str]:
-    """Détecte les webcams accessibles par le conteneur sans lever d'erreur."""
-    if os.name == "nt":
-        found = []
-        for index in range(max_index):
-            capture = cv2.VideoCapture(index, cv2.CAP_DSHOW)
-            try:
-                if capture.isOpened():
-                    found.append(f"{CAMERA_PREFIX}{index}")
-            finally:
-                capture.release()
-        return found
-    return [f"{CAMERA_PREFIX}{device.name}" for device in sorted(Path("/dev").glob("video[0-9]*"))]
-
-
-def open_video_capture(path):
-    """Ouvre une image ou préfère NVDEC pour une vidéo locale."""
-    if isinstance(path, int) or (isinstance(path, str) and path.startswith(CAMERA_PREFIX)):
-        value = path if isinstance(path, int) else path[len(CAMERA_PREFIX):].strip()
-        try:
-            value = int(value)
-        except (TypeError, ValueError):
-            pass
-        if isinstance(value, str) and value.startswith("video") and value[5:].isdigit():
-            value = f"/dev/{value}"
-        if os.name == "nt" and isinstance(value, int):
-            return cv2.VideoCapture(value, cv2.CAP_DSHOW), "USB"
-        return cv2.VideoCapture(value), "USB"
-    if Path(str(path)).suffix.lower() in {".jpg", ".jpeg", ".png", ".bmp", ".webp"}:
-        return StillImageCapture(path), "Image"
-    is_network_stream = str(path).startswith(("http://", "https://", "rtsp://", "udp://"))
-    if nvc is not None and not is_network_stream:
-        try:
-            return NvdecCapture(path), "NVDEC"
-        except Exception:
-            pass
-    return cv2.VideoCapture(path), "OpenCV"
+    def annotate(self, frame: np.ndarray, detections: sv.Detections, keys: list[str], *, keep_visible: bool = False) -> np.ndarray:
+        paths = [self.directory / f"{key}.png" for key in keys]
+        if not paths or any(not path.is_file() for path in paths):
+            return frame
+        if self.annotator is not None and not keep_visible:
+            return self.annotator.annotate(frame, detections, icon_path=[str(path) for path in paths])
+        height, width = frame.shape[:2]
+        for box, path in zip(detections.xyxy, paths):
+            key = path.stem
+            if key not in self.images:
+                sprite = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+                if sprite is None or sprite.ndim != 3 or sprite.shape[2] != 4:
+                    continue
+                self.images[key] = cv2.resize(sprite, (self.size, self.size), interpolation=cv2.INTER_AREA)
+            sprite = self.images[key]
+            x = round((box[0] + box[2]) / 2 - self.size / 2)
+            y = round(box[1]) - self.size
+            if keep_visible and width >= self.size and height >= self.size:
+                x = min(max(0, x), width - self.size)
+                y = min(max(0, y), height - self.size)
+            left, top = max(0, x), max(0, y)
+            right, bottom = min(width, x + self.size), min(height, y + self.size)
+            if right <= left or bottom <= top:
+                continue
+            overlay = sprite[top-y:bottom-y, left-x:right-x]
+            opacity = overlay[:, :, 3:4] / 255.0
+            roi = frame[top:bottom, left:right]
+            roi[:] = overlay[:, :, :3] * opacity + roi * (1 - opacity)
+        return frame
 
 
 def in_polygon(points, point):
@@ -437,6 +155,9 @@ class Demo(ctk.CTk):
         self.zones = {d: {"in": [], "out": []} for d in DIRECTIONS}
         self.custom_zones = {}
         self.named_zone_names = set()
+        self.parking_zones = set()
+        self.parking_active = {}
+        self.parking_visits = defaultdict(list)
         self.custom_zone_class_filters = {}
         self.forbidden_zone_classes = {}
         self.forbidden_zone_names = set()
@@ -445,6 +166,7 @@ class Demo(ctk.CTk):
         self.stationary_thresholds = {}
         self.zone_vehicle_thresholds = {}
         self.forbidden_thresholds = {}
+        self.forbidden_distance_px = {}
         self.stationary_alerts = {}
         self.forbidden_zone_alerts = {}
         self.event_snapshots = {}
@@ -470,6 +192,7 @@ class Demo(ctk.CTk):
         self.line_wrong_way_enabled = ctk.BooleanVar(value=False)
         self.line_counters = {}
         self.line_wrong_way_alerts = {}
+        self.zone_wait_alerts = {}
         self.show_speed_labels = ctk.BooleanVar(value=False)
         self.speed_calibration_mode = False
         self.speed_calibration_points = []
@@ -529,6 +252,10 @@ class Demo(ctk.CTk):
         )
         self.zone_choice = ctk.StringVar(value=Path(os.environ.get("TRICOLOR_ZONES", "")).name)
         self.annotation_style = ctk.StringVar(value=config.annotation_style)
+        self.label_size_percent = config.label_size_percent
+        self.marker_size_percent = config.marker_size_percent
+        self.marker_glow_enabled = config.marker_glow_enabled
+        self.marker_glow_percent = config.marker_glow_percent
         self.annotation_red = ctk.BooleanVar(value=config.annotation_red)
         self.annotation_color_text = ctk.StringVar(value="Annotations : vert")
         self.show_traces = ctk.BooleanVar(value=config.show_traces)
@@ -555,7 +282,7 @@ class Demo(ctk.CTk):
             for name in ("ETWT", "NTST", "ELWL", "NLSL")
         }
         self.telegram_alerts_enabled = ctk.BooleanVar(value=config.telegram_alerts_enabled)
-        self.camera_stop_alerts_enabled = ctk.BooleanVar(value=config.camera_stop_alerts_enabled)
+        self.camera_stop_alerts_enabled = ctk.BooleanVar(value=False)
         self.telegram_reminder_interval_var = ctk.StringVar(value=str(config.telegram_reminder_interval))
         self.stationary_alert_delay_var = ctk.StringVar(value=str(config.stationary_alert_delay))
         self.camera_location_var = ctk.StringVar(value=config.camera_location)
@@ -617,6 +344,7 @@ class Demo(ctk.CTk):
             for mode, annotator in (
                 ("Boîtes", sv.BoxAnnotator),
                 ("Boîtes arrondies", sv.RoundBoxAnnotator),
+                ("Ellipses", sv.EllipseAnnotator),
                 ("Points", sv.DotAnnotator),
             )
         }
@@ -624,6 +352,7 @@ class Demo(ctk.CTk):
         self.no_zone_box_annotators = {
             "Boîtes": sv.BoxAnnotator(color=green, thickness=4),
             "Boîtes arrondies": sv.RoundBoxAnnotator(color=green, thickness=4),
+            "Ellipses": sv.EllipseAnnotator(color=green, thickness=4),
             "Points": sv.DotAnnotator(color=green, radius=8, outline_thickness=2),
         }
         self.triangle_annotator = sv.TriangleAnnotator(
@@ -662,8 +391,12 @@ class Demo(ctk.CTk):
                 "Points": sv.DotAnnotator(color=color, radius=8, outline_thickness=2),
                 "Boîtes": sv.BoxAnnotator(color=color, thickness=4),
                 "Boîtes arrondies": sv.RoundBoxAnnotator(color=color, thickness=4),
+                "Ellipses": sv.EllipseAnnotator(color=color, thickness=4),
                 "Actuelle": sv.BoxCornerAnnotator(color=color, thickness=4, corner_length=30),
             }
+        self.traffic_icons = TrafficIconAnnotator()
+        self.class_icons = TrafficIconAnnotator(size=max(1, round(32 * self.marker_size_percent / 100)))
+        self.stop_panel_icons = TrafficIconAnnotator(size=20)
         self.person_blur_annotator = sv.BlurAnnotator()
         self.heat_map_annotator = sv.HeatMapAnnotator()
         self.trace_annotator = sv.TraceAnnotator(
@@ -761,7 +494,7 @@ class Demo(ctk.CTk):
         )
         self.annotation_menu = ttk.Combobox(
             controls, textvariable=self.annotation_style,
-            values=["Actuelle", "Boîtes", "Boîtes arrondies", "Points", "Triangles", "Carte de chaleur"],
+            values=["Aucun", "Actuelle", "Boîtes", "Boîtes arrondies", "Ellipses", "Points", "Triangles", "Icônes", "Carte de chaleur"],
             state="readonly", style="Tricolor.TCombobox",
         )
         self.annotation_menu.grid(row=4, column=3, padx=8, pady=(0, 10), sticky="ew")
@@ -1003,7 +736,12 @@ class Demo(ctk.CTk):
             confidence_threshold=self.detection_confidence(),
             selected_classes=[name for name, variable in self.class_selection.items() if variable.get()],
             annotation_style=self.annotation_style.get(),
+            label_size_percent=self.label_size_percent,
+            marker_size_percent=self.marker_size_percent,
+            marker_glow_enabled=self.marker_glow_enabled,
+            marker_glow_percent=self.marker_glow_percent,
             annotation_red=bool(self.annotation_red.get()),
+            annotation_palette=self.annotation_palette.get() if hasattr(self, "annotation_palette") else None,
             show_detection_labels=bool(self.show_detection_labels.get()),
             show_traces=bool(self.show_traces.get()),
             show_speed_labels=bool(self.show_speed_labels.get()),
@@ -1088,9 +826,29 @@ class Demo(ctk.CTk):
         except Exception:
             pass
 
+    def active_object_alerts(self) -> list[dict]:
+        return [alert for group in (
+            self.stationary_alerts, self.forbidden_zone_alerts,
+            self.line_wrong_way_alerts, self.zone_wait_alerts,
+        ) for alert in group.values()]
+
     def due_telegram_alerts(self) -> list[dict]:
         """Retourne les incidents actifs arrivés à échéance de notification."""
-        active_events = [*self.stationary_alerts.values(), *self.forbidden_zone_alerts.values(), *self.line_wrong_way_alerts.values()]
+        active_events = self.active_object_alerts()
+        source, capacity_events = getattr(self, "latest_capacity_events", ("", []))
+        if source == str(self.source or ""):
+            labels = {
+                "capacity-frame": "SEUIL DE CONGESTION ATTEINT",
+                "capacity-zone": "ZONE NOMMÉE SATURÉE",
+                "capacity-parking": "PARKING COMPLET",
+            }
+            for event in capacity_events:
+                kind = event.get("kind")
+                if kind in labels and event.get("image"):
+                    active_events.append({
+                        **event, "type": labels[kind], "track_id": -1, "seconds": 0,
+                        "event_key": f"{kind}:{event['zone']}:{event['image']}",
+                    })
         active_keys = {event.get("event_key", f"stop:{event['track_id']}") for event in active_events}
         for event_key in list(self.telegram_alert_state):
             if event_key not in active_keys:
@@ -1188,8 +946,7 @@ class Demo(ctk.CTk):
             raise RuntimeError("Encodage JPEG impossible pour l’alerte Telegram.")
         return encoded.tobytes()
 
-    @staticmethod
-    def make_stop_crop(frame: np.ndarray, alert: dict) -> np.ndarray:
+    def make_stop_crop(self, frame: np.ndarray, alert: dict) -> np.ndarray:
         height, width = frame.shape[:2]
         x1, y1, x2, y2 = map(int, alert["box"])
         pad_x = max(24, int((x2 - x1) * 0.45))
@@ -1199,22 +956,18 @@ class Demo(ctk.CTk):
         crop = frame[top:bottom, left:right].copy()
         if crop.size == 0:
             raise RuntimeError("Le crop du véhicule arrêté est vide.")
-        crop_h, crop_w = crop.shape[:2]
         local_box = (x1 - left, y1 - top, x2 - left, y2 - top)
-        cv2.rectangle(crop, local_box[:2], local_box[2:], (30, 30, 245), max(3, crop_w // 250), cv2.LINE_AA)
-        label = (
-            f"STOP {float(alert['seconds']):.1f} s"
-            if alert.get("type", "VEHICULE IMMOBILE") == "VEHICULE IMMOBILE"
-            else f"{alert.get('line', 'Ligne')} - SENS INVERSE"
-            if alert.get("type") == "SENS INVERSE"
-            else f"{alert.get('zone', 'ZT')} - {float(alert['seconds']):.1f} s"
-        )
-        scale = max(0.65, min(1.1, crop_w / 650.0))
-        (text_w, text_h), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, scale, 2)
-        center_x = max(0, min(crop_w - text_w - 14, (local_box[0] + local_box[2] - text_w) // 2))
-        center_y = max(0, min(crop_h - text_h - baseline - 8, (local_box[1] + local_box[3] - text_h) // 2))
-        cv2.rectangle(crop, (center_x, center_y), (center_x + text_w + 12, center_y + text_h + baseline + 6), (30, 30, 245), -1)
-        cv2.putText(crop, label, (center_x + 6, center_y + text_h + 1), cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), 2, cv2.LINE_AA)
+        alert_type = alert.get("type", "VEHICULE IMMOBILE")
+        icon = {
+            "VEHICULE IMMOBILE": "stop", "SENS INVERSE": "wrong_way",
+            "ZONE INTERDITE": "warning", "APPROCHE ZONE INTERDITE": "zone-approach",
+            "ATTENTE MAXIMALE ATTEINTE": "wait",
+        }.get(alert_type, "warning")
+        boxes = sv.Detections(xyxy=np.asarray([local_box], dtype=float))
+        crop = self.traffic_icons.annotate(crop, boxes, [icon], keep_visible=True)
+        if alert_type == "ZONE INTERDITE":
+            self.draw_stop_duration(crop, (local_box[0] + local_box[2]) // 2,
+                                    local_box[1], float(alert["seconds"]))
         return crop
 
     def telegram_worker(self) -> None:
@@ -1250,16 +1003,24 @@ class Demo(ctk.CTk):
 
     def send_stop_telegram(self, payload: dict) -> None:
         alert = payload["alert"]
+        if alert.get("kind") in {"capacity-frame", "capacity-zone", "capacity-parking"}:
+            self.send_capacity_telegram(payload)
+            return
         crop = self.make_stop_crop(payload["source_frame"], alert)
         crop_bytes = self.encode_jpeg(crop)
         full_bytes = self.encode_jpeg(payload["annotated_frame"])
         event_details = (
             f"Sens inverse détecté sur la ligne {alert.get('line', '')}."
             if alert.get("type") == "SENS INVERSE"
+            else f"Présence : {alert['seconds']:.1f} s · seuil : {alert['threshold_s']:g} s."
+            if alert.get("type") == "ATTENTE MAXIMALE ATTEINTE"
             else f"{'Présence interdite' if alert.get('type') == 'ZONE INTERDITE' else 'Proximité interdite' if alert.get('type') == 'APPROCHE ZONE INTERDITE' else 'Immobilité'} : {float(alert['seconds']):.1f} s"
         )
+        if alert.get("type") == "APPROCHE ZONE INTERDITE" and alert.get("distance_m") is not None:
+            event_details += f" · Distance estimée : {alert['distance_m']:g} m"
+        pictogram = {"VEHICULE IMMOBILE": "🛑", "SENS INVERSE": "⛔", "ATTENTE MAXIMALE ATTEINTE": "⏳", "APPROCHE ZONE INTERDITE": "⚠️", "ZONE INTERDITE": "☠️"}.get(alert.get("type"), "⚠️")
         caption = (
-            f"🚨 {alert.get('type', 'VÉHICULE IMMOBILE')}\n"
+            f"{pictogram} {alert.get('type', 'VÉHICULE IMMOBILE')}\n"
             f"Caméra : {payload['camera']}\n"
             f"Lieu : {payload['location']}\n"
             f"Zone : {alert['zone']}\n"
@@ -1289,6 +1050,29 @@ class Demo(ctk.CTk):
         result = response.json()
         if not result.get("ok"):
             raise RuntimeError("L’API Telegram a refusé le groupe d’images.")
+
+    def send_capacity_telegram(self, payload: dict) -> None:
+        alert = payload["alert"]
+        pictogram = {"capacity-frame": "🔴", "capacity-zone": "🔶", "capacity-parking": "🅿️"}[alert["kind"]]
+        image_name = Path(alert["image"]).name
+        directory = Path(os.environ.get("TRICOLOR_EXPORT_DIR", "/exports")) / "alertes"
+        caption = (
+            f"{pictogram} {alert['type']}\n"
+            f"Caméra : {payload['camera']}\nLieu : {payload['location']}\n"
+            f"Zone : {alert['zone']}\n"
+            f"Occupation : {alert['present']} / {alert['capacity']} véhicules\n"
+            f"Heure : {payload['timestamp']}"
+        )
+        with (directory / image_name).open("rb") as photo:
+            response = requests.post(
+                f"https://api.telegram.org/bot{payload['token']}/sendPhoto",
+                data={"chat_id": payload["chat_id"], "caption": caption},
+                files={"photo": (image_name, photo, "image/jpeg")},
+                timeout=20,
+            )
+        response.raise_for_status()
+        if not response.json().get("ok"):
+            raise RuntimeError("L’API Telegram a refusé la capture de saturation.")
 
     def backend_name(self):
         suffix = Path(self.weights.get()).suffix.lower().lstrip(".") or "pt"
@@ -1456,6 +1240,7 @@ class Demo(ctk.CTk):
                  "named": name in self.named_zone_names, "forbidden": name in self.forbidden_zone_names}
                 for name, metrics in self.custom_zone_metrics.items()
             ],
+            "parking": {name: self.parking_snapshot(name) for name in sorted(self.parking_zones)},
             "events": self.report_event_history,
             "summary": {"total_crossings": int(self.total_crossed_vehicles),
                         "average_traversal_seconds": round(float(self.average_traversal_seconds), 2),
@@ -1897,17 +1682,9 @@ class Demo(ctk.CTk):
             oy = margin + row * (panel_h + gap)
             image[oy:oy + panel_h, ox:ox + panel_w] = (18, 18, 18)
             image[oy:oy + header_h, ox:ox + panel_w] = (30, 30, 220)
-            title = f"STOP {alert['seconds']:.1f} s"
-            cv2.putText(
-                image,
-                title[:54],
-                (ox + 6, oy + header_h - 7),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.42,
-                (255, 255, 255),
-                1,
-                cv2.LINE_AA,
-            )
+            badge_center = ox + panel_w // 2
+            badge_box = np.asarray([[badge_center - 1, oy + header_h + 2, badge_center + 1, oy + header_h + 4]], dtype=float)
+            image = self.stop_panel_icons.annotate(image, sv.Detections(xyxy=badge_box), ["stop"])
             zx, zy = ox + 4, oy + header_h + 4
             image[zy:zy + zoom.shape[0], zx:zx + zoom.shape[1]] = zoom
             cv2.rectangle(image, (ox, oy), (ox + panel_w - 1, oy + panel_h - 1), (30, 30, 245), 3)
@@ -1935,7 +1712,7 @@ class Demo(ctk.CTk):
             previous_name = getattr(self, "_selected_zone_original", None)
             if previous_name and previous_name != name:
                 for collection in (self.custom_zone_class_filters, self.custom_zone_metrics, self.forbidden_zone_classes,
-                                   self.stationary_thresholds, self.zone_vehicle_thresholds, self.forbidden_thresholds,
+                                   self.stationary_thresholds, self.zone_vehicle_thresholds, self.forbidden_thresholds, self.forbidden_distance_px,
                                    self.custom_zone_detectors):
                     collection.pop(previous_name, None)
                 self.named_zone_names.discard(previous_name)
@@ -2047,7 +1824,7 @@ class Demo(ctk.CTk):
         )
         if path:
             h,w = self.frame.shape[:2]
-            Path(path).write_text(json.dumps({"size":[w,h],"zones":self.zones,"custom_zones":self.custom_zones,"named_zones":sorted(self.named_zone_names),"custom_zone_classes":{k: sorted(v) for k,v in self.custom_zone_class_filters.items()},"forbidden_zone_classes":{k: sorted(v) for k,v in self.forbidden_zone_classes.items()},"forbidden_zones":sorted(self.forbidden_zone_names),"stationary_thresholds":self.stationary_thresholds,"zone_vehicle_thresholds":self.zone_vehicle_thresholds,"forbidden_thresholds":self.forbidden_thresholds,"count_lines":self.count_lines,"count_line_directions":self.count_line_directions,"wrong_way_lines":sorted(self.wrong_way_lines),"speed_calibration":self.speed_calibration or None,"source_name":Path(str(self.source)).name if self.source else None}, indent=2), encoding="utf-8")
+            Path(path).write_text(json.dumps({"size":[w,h],"zones":self.zones,"custom_zones":self.custom_zones,"named_zones":sorted(self.named_zone_names),"parking_zones":sorted(self.parking_zones),"custom_zone_classes":{k: sorted(v) for k,v in self.custom_zone_class_filters.items()},"forbidden_zone_classes":{k: sorted(v) for k,v in self.forbidden_zone_classes.items()},"forbidden_zones":sorted(self.forbidden_zone_names),"stationary_thresholds":self.stationary_thresholds,"zone_vehicle_thresholds":self.zone_vehicle_thresholds,"forbidden_thresholds":self.forbidden_thresholds,"forbidden_distance_px":self.forbidden_distance_px,"count_lines":self.count_lines,"count_line_directions":self.count_line_directions,"wrong_way_lines":sorted(self.wrong_way_lines),"speed_calibration":self.speed_calibration or None,"source_name":Path(str(self.source)).name if self.source else None}, indent=2), encoding="utf-8")
             values = self.zone_profile_names()
             self.zone_menu.configure(values=values)
             self.zone_choice.set(Path(path).name)
@@ -2108,13 +1885,14 @@ class Demo(ctk.CTk):
             self.zones = data["zones"]
             self.custom_zones = {str(name): points for name, points in data.get("custom_zones", {}).items()}
             self.forbidden_zone_classes = {str(name): set(values) for name, values in data.get("forbidden_zone_classes", {}).items()}
+            self.parking_zones = set(data.get("parking_zones", []))
             self.forbidden_zone_names = set(data.get("forbidden_zones", self.forbidden_zone_classes.keys()))
             if has_named_zone_metadata:
                 self.named_zone_names = set(data.get("named_zones", []))
             else:
                 # Anciens profils : une zone était nommée par défaut, sauf
                 # celles explicitement marquées interdites.
-                self.named_zone_names = set(self.custom_zones) - self.forbidden_zone_names
+                self.named_zone_names = set(self.custom_zones) - self.forbidden_zone_names - self.parking_zones
             if self.forbidden_zone_names:
                 # Une zone interdite doit pouvoir voir les classes permises
                 # comme les classes exclues, même si le filtre global était
@@ -2124,6 +1902,7 @@ class Demo(ctk.CTk):
                         self.class_selection[class_name].set(True)
             self.stationary_thresholds = {str(name): float(value) for name, value in data.get("stationary_thresholds", {}).items()}
             self.zone_vehicle_thresholds = {str(name): int(value) for name, value in data.get("zone_vehicle_thresholds", {}).items()}
+            self.forbidden_distance_px = dict(data.get("forbidden_distance_px", {}))
             self.forbidden_thresholds = {str(name): float(value) for name, value in data.get("forbidden_thresholds", {}).items()}
             for name in self.custom_zones:
                 self.stationary_thresholds.setdefault(name, 6.0)
@@ -2163,6 +1942,8 @@ class Demo(ctk.CTk):
 
     def reset(self):
         self.report_line_passages.clear()
+        self.parking_active.clear()
+        self.parking_visits.clear()
         # Recreate each Supervision LineZone so its IN/OUT totals and per-class
         # counters return to zero while keeping the line geometry intact.
         self.line_counters = {
@@ -2176,6 +1957,7 @@ class Demo(ctk.CTk):
         self.stationary_alerts = {}
         self.forbidden_zone_alerts = {}
         self.line_wrong_way_alerts = {}
+        self.zone_wait_alerts = {}
         self.speed_histories = {}
         self.track_speeds = {}
         self.telegram_alert_state = {}
@@ -2241,6 +2023,47 @@ class Demo(ctk.CTk):
             detector.frame_resolution_wh = (width, height)
             detector.mask = sv.polygon_to_mask(polygon=polygon, resolution_wh=(width + 1, height + 1))
             self.custom_zone_detectors[name] = detector
+
+    def update_parking(self, tracked, model_names, masks, now: float) -> None:
+        for zone in self.parking_zones:
+            active = self.parking_active.setdefault(zone, {})
+            present = set()
+            if tracked.tracker_id is not None and tracked.class_id is not None and zone in masks:
+                for index in np.flatnonzero(masks[zone]):
+                    track_id = int(tracked.tracker_id[index])
+                    name = canonical_class_name(model_names[int(tracked.class_id[index])])
+                    if track_id < 0 or name not in VEHICLES:
+                        continue
+                    present.add(track_id)
+                    visit = active.get(track_id)
+                    if visit is None:
+                        visit = {"track_id": track_id, "class": name, "entered_at": now, "seconds": 0.0}
+                        active[track_id] = visit
+                        self.parking_visits[zone].append(visit)
+                    visit["seconds"] = round(max(0.0, now - visit["entered_at"]), 1)
+            for track_id, visit in list(active.items()):
+                if track_id not in present and now - visit["entered_at"] - visit["seconds"] > 1:
+                    del active[track_id]
+
+    def parking_capacity(self, zone: str) -> int:
+        return self.zone_vehicle_thresholds.get(zone, 20)
+
+    def parking_outline_color(self, zone: str) -> tuple[int, int, int]:
+        present = len(self.parking_active.get(zone, {}))
+        return (30, 30, 245) if present >= self.parking_capacity(zone) else (255, 165, 57)
+
+    def parking_snapshot(self, zone: str, recent_limit: int | None = None) -> dict:
+        active = list(self.parking_active.get(zone, {}).values())
+        visits = self.parking_visits.get(zone, [])
+        active_keys = {id(visit) for visit in active}
+        displayed = visits if recent_limit is None else [*active, *(visit for visit in visits[-recent_limit:] if id(visit) not in active_keys)]
+        return {
+            "entries": len(visits),
+            "capacity": self.parking_capacity(zone),
+            "present": len(active),
+            "vehicles": [{**visit, "present": id(visit) in active_keys} for visit in displayed],
+            "classes": dict(Counter(visit["class"] for visit in active)),
+        }
 
     def rule_polygons(self):
         approaches = approach_polygons(self.zones)
@@ -2348,12 +2171,14 @@ class Demo(ctk.CTk):
             for mode, annotator in (
                 ("Boîtes", sv.BoxAnnotator),
                 ("Boîtes arrondies", sv.RoundBoxAnnotator),
+                ("Ellipses", sv.EllipseAnnotator),
                 ("Points", sv.DotAnnotator),
             )
         }
         self.no_zone_box_annotators = {
             "Boîtes": sv.BoxAnnotator(color=green, thickness=4),
             "Boîtes arrondies": sv.RoundBoxAnnotator(color=green, thickness=4),
+            "Ellipses": sv.EllipseAnnotator(color=green, thickness=4),
             "Points": sv.DotAnnotator(color=green, radius=8, outline_thickness=2),
         }
         self.unknown_corner_annotator = sv.BoxCornerAnnotator(
@@ -2472,6 +2297,11 @@ class Demo(ctk.CTk):
                 {int(track_id) for track_id in tracked.tracker_id if int(track_id) >= 0}
                 if tracked.tracker_id is not None else set()
             )
+            if self.index % 60 == 0:
+                self.speed_histories = {
+                    track_id: samples for track_id, samples in self.speed_histories.items()
+                    if samples and stationary_now - samples[-1][0] <= 2
+                }
             self.track_speeds = {
                 track_id: speed for track_id, speed in self.track_speeds.items()
                 if track_id in active_track_ids
@@ -2483,6 +2313,13 @@ class Demo(ctk.CTk):
                 metrics.vehicle_count = 0
             waits = {d: [] for d in DIRECTIONS}
             custom_waits = {name: [] for name in self.named_zone_names}
+            forbidden_geometry = {
+                name: np.asarray(points, dtype=np.float32)
+                for name, points in self.rule_polygons().items()
+                if name in self.forbidden_zone_names and name in self.forbidden_zone_classes and len(points) >= 3
+            }
+            approach_guides = {}
+            previous_wait_alerts, self.zone_wait_alerts = self.zone_wait_alerts, {}
             previous_stationary_alerts = {int(key): dict(value) for key, value in self.stationary_alerts.items()}
             previous_forbidden_alerts = {key: dict(value) for key, value in self.forbidden_zone_alerts.items()}
             self.stationary_alerts = {}
@@ -2506,6 +2343,7 @@ class Demo(ctk.CTk):
                 for name, detector in self.custom_zone_detectors.items()
             }
             self.zone_occupancy = {}
+            self.update_parking(tracked, predictions.names, custom_masks, stationary_now)
             for name, detector in self.custom_zone_detectors.items():
                 if name not in self.named_zone_names:
                     continue
@@ -2595,9 +2433,15 @@ class Demo(ctk.CTk):
                             measured = cv2.perspectiveTransform(foot, self.speed_transform)[0, 0]
                         else:
                             measured = foot[0, 0]
-                        speed_history = self.speed_histories.setdefault(tid, deque(maxlen=max(12, int(self.fps * 1.2))))
-                        speed_history.append((stationary_now, float(measured[0]), float(measured[1])))
-                        if len(speed_history) >= 2 and speed_history[-1][0] - speed_history[0][0] >= 0.5:
+                        speed_history = self.speed_histories.setdefault(tid, deque())
+                        if not np.isfinite(measured).all():
+                            self.speed_histories.pop(tid, None)
+                            self.track_speeds.pop(tid, None)
+                        else:
+                            speed_history.append((stationary_now, float(measured[0]), float(measured[1])))
+                        while len(speed_history) > 2 and stationary_now - speed_history[1][0] > 1.0:
+                            speed_history.popleft()
+                        if np.isfinite(measured).all() and len(speed_history) >= 2 and 0.5 <= speed_history[-1][0] - speed_history[0][0] <= 2:
                             elapsed = speed_history[-1][0] - speed_history[0][0]
                             distance = math.dist(speed_history[0][1:], speed_history[-1][1:])
                             speed_value = distance / elapsed
@@ -2648,6 +2492,19 @@ class Demo(ctk.CTk):
                             custom_candidates.append(name)
                             state["custom_entries"].setdefault(name, now)
                             dwell = max(0.0, now - state["custom_entries"][name])
+                            threshold = self.stationary_threshold(name)
+                            if ZoneWaitAlert.is_due(dwell, threshold):
+                                entered = state["custom_entries"][name]
+                                key = f"wait:{name}:{tid}:{entered:.6f}"
+                                previous = previous_wait_alerts.get(key, {})
+                                event = ZoneWaitAlert(
+                                    event_key=key, track_id=tid, zone=name, vehicle_class=raw_class,
+                                    seconds=dwell, threshold_s=threshold,
+                                    box=tuple(map(float, tracked.xyxy[i])),
+                                    timestamp=previous.get("timestamp") or datetime.now().astimezone().isoformat(timespec="seconds"),
+                                    location=self.camera_location_var.get().strip(),
+                                )
+                                self.zone_wait_alerts[key] = event.model_dump(mode="json", by_alias=True)
                             self.custom_zone_metrics[name].vehicle_count += 1
                             custom_waits[name].append(state["wait"])
                             self.custom_zone_metrics[name].max_dwell_seconds = max(self.custom_zone_metrics[name].max_dwell_seconds, dwell)
@@ -2658,35 +2515,40 @@ class Demo(ctk.CTk):
                     # au-delà du délai défini pour cette zone.
                     forbidden_entries = state.setdefault("forbidden_entries", {})
                     for name, forbidden_classes in self.forbidden_zone_classes.items():
-                        zone_points = self.rule_polygons().get(name, [])
-                        inside = near = False
-                        if len(zone_points) >= 3:
-                            # Evaluate the saved polygon in source-frame pixels
-                            # directly. This avoids Supervision mask rounding at
-                            # the polygon edge and keeps ZT aligned with the editor.
-                            contour = np.asarray(zone_points, dtype=np.float32).reshape((-1, 1, 2))
-                            box = tracked.xyxy[i]
-                            bx1, by1, bx2, by2 = map(float, box)
-                            bottom_center = ((bx1 + bx2) / 2, by2)
-                            box_points = [center, bottom_center, (bx1, by1), (bx2, by1), (bx1, by2), (bx2, by2)]
-                            distances = [cv2.pointPolygonTest(contour, (float(px), float(py)), True) for px, py in box_points]
-                            inside = cv2.pointPolygonTest(contour, (float(bottom_center[0]), float(bottom_center[1])), False) >= 0
-                            overlaps = any(distance >= 0 for distance in distances)
-                            polygon_inside_box = any(bx1 <= float(px) <= bx2 and by1 <= float(py) <= by2 for px, py in zone_points)
-                            proximity_px = max(8.0, math.hypot(bx2 - bx1, by2 - by1) * 0.12)
-                            near = inside or overlaps or polygon_inside_box or max(distances) >= -proximity_px
-                        is_violation = near and raw_class in forbidden_classes
+                        polygon = forbidden_geometry.get(name)
+                        if polygon is None or raw_class not in forbidden_classes:
+                            forbidden_entries.pop(name, None)
+                            continue
+                        bx1, by1, bx2, by2 = map(float, tracked.xyxy[i])
+                        anchor = ((bx1 + bx2) / 2, by2)
+                        inside = cv2.pointPolygonTest(polygon, anchor, False) >= 0
+                        boundary, distance_px = self.distance_to_zone(anchor, polygon)
+                        threshold_px = self.forbidden_distance_px.get(name, 30.0)
+                        distance_m = None
+                        if not inside and threshold_px > 0 and distance_px <= threshold_px:
+                            distance_m = self.zone_distance_meters(anchor, polygon)
+                            guide = approach_guides.get(tid)
+                            if guide is None or distance_px < guide[2]:
+                                approach_guides[tid] = (anchor, boundary, distance_px, distance_m, tracked.xyxy[i])
+                        is_violation = inside or (threshold_px > 0 and distance_px <= threshold_px)
                         if is_violation:
-                            entered_at = forbidden_entries.setdefault(name, now)
+                            status = "inside" if inside else "approach"
+                            previous_status, entered_at = forbidden_entries.get(name, (status, now))
+                            if previous_status != status:
+                                entered_at = now
+                            forbidden_entries[name] = (status, entered_at)
                             elapsed_in_zone = max(0.0, now - entered_at)
                             if elapsed_in_zone >= self.forbidden_threshold(name):
-                                event_key = f"forbidden:{name}:{tid}"
+                                event_key = f"forbidden:{status}:{name}:{tid}:{entered_at:.6f}"
                                 previous_event = previous_forbidden_alerts.get(event_key, {})
                                 self.forbidden_zone_alerts[event_key] = {
                                     "event_key": event_key, "track_id": tid, "class": raw_class,
                                     "seconds": elapsed_in_zone, "box": tracked.xyxy[i].tolist(),
                                     "zone": name,
                                     "type": "ZONE INTERDITE" if inside else "APPROCHE ZONE INTERDITE",
+                                    "distance_px": 0.0 if inside else round(distance_px, 1),
+                                    "distance_m": distance_m,
+                                    "distance_threshold_px": threshold_px,
                                     "timestamp": previous_event.get("timestamp") or datetime.now().astimezone().isoformat(timespec="seconds"),
                                     "location": self.camera_location_var.get().strip(),
                                 }
@@ -2696,8 +2558,8 @@ class Demo(ctk.CTk):
                     # Une zone nommée est prioritaire. À défaut, les quatre zones
                     # directionnelles d'entrée servent aussi à détecter un arrêt.
                     stop_zone = custom_candidates[0] if custom_candidates else None
-                    if stop_zone is None and raw_class in VEHICLES and self.camera_stop_alerts_enabled.get():
-                        stop_zone = next((f"Voie {d}" for d in DIRECTIONS if zone_masks[d]["in"][i]), "Caméra")
+                    if raw_class in VEHICLES and any(custom_masks[name][i] for name in self.parking_zones if name in custom_masks):
+                        stop_zone = None
                     active_stop_zones = [stop_zone] if stop_zone else []
                     for name in list(state["custom_stationary"]):
                         if name not in active_stop_zones:
@@ -2750,7 +2612,7 @@ class Demo(ctk.CTk):
                 self.last_stop_annotated_frame = None
                 self.last_stop_alerts = {}
             manual_capture_due = (
-                bool(self.stationary_alerts or self.forbidden_zone_alerts or self.line_wrong_way_alerts)
+                bool(self.active_object_alerts())
                 and time.monotonic() - self.last_stop_capture_monotonic >= 1.0
             )
             telegram_due = self.due_telegram_alerts()
@@ -2770,108 +2632,162 @@ class Demo(ctk.CTk):
             # Les annotations sont dessinées uniquement sur les images affichées
             # ou enregistrées ; le suivi et les métriques restent calculés à chaque image.
             if should_render:
+                icon_alerts = [
+                    *((alert, "stop") for alert in self.stationary_alerts.values()),
+                    *((alert, "wrong_way") for alert in self.line_wrong_way_alerts.values()),
+                    *((alert, "warning") for alert in self.forbidden_zone_alerts.values()
+                      if alert.get("type") == "ZONE INTERDITE"),
+                ]
+                icon_only_ids = {alert.get("track_id") for alert, _ in icon_alerts} - {None}
                 annotation_mode = self.annotation_style.get()
-                if tracked.tracker_id is not None and self.show_traces.get():
-                    image = self.trace_annotator.annotate(scene=image, detections=tracked)
-                if annotation_mode == "Triangles":
-                    if not self.zones_enabled:
-                        if getattr(self, "per_class_no_zone_annotations", False):
-                            class_names = tracked.data.get("class_name")
-                            if class_names is None and tracked.class_id is not None:
-                                class_names = [predictions.names[int(class_id)] for class_id in tracked.class_id]
-                            class_names = list(class_names) if class_names is not None else []
-                            for class_name, annotator in self.no_zone_class_triangle_annotators.items():
-                                indices = [i for i, raw_name in enumerate(class_names)
-                                           if str(raw_name).lower().strip() == class_name]
-                                if indices:
-                                    image = annotator.annotate(scene=image, detections=tracked[np.asarray(indices, dtype=int)])
+                marker_hidden_ids = icon_only_ids | approach_guides.keys()
+                visible = [i for i in range(len(tracked)) if tracked.tracker_id is None
+                           or int(tracked.tracker_id[i]) not in marker_hidden_ids]
+                visible_tracks = tracked[np.asarray(visible, dtype=int)]
+                if visible_tracks.tracker_id is not None and self.show_traces.get():
+                    image = self.trace_annotator.annotate(scene=image, detections=visible_tracks)
+                if (self.marker_glow_enabled and self.marker_glow_percent > 0
+                        and annotation_mode in {"Actuelle", "Boîtes", "Boîtes arrondies"}
+                        and tracked.class_id is not None):
+                    rounded = annotation_mode == "Boîtes arrondies"
+                    origins = {index: origin for origin, indices in annotation_indices.items() for index in indices}
+                    for index in visible:
+                        name = canonical_class_name(predictions.names[int(tracked.class_id[index])])
+                        origin = origins.get(index)
+                        color = COLORS[origin] if origin and not (name == "person" and annotation_mode == "Actuelle") else (
+                            self.class_annotation_colors.get(name, TRAFFIC_GREEN)
+                        )
+                        self.draw_marker_glow(image, tracked.xyxy[index], color, rounded=rounded)
+                if annotation_mode == "Actuelle" and tracked.class_id is not None:
+                    vehicle_indices = []
+                    for index in visible:
+                        name = canonical_class_name(predictions.names[int(tracked.class_id[index])])
+                        if name == "person":
+                            self.draw_person_corners(image, tracked.xyxy[index])
                         else:
-                            image = self.triangle_annotator.annotate(scene=image, detections=tracked)
-                    else:
-                        # En mode zoné, les triangles gardent leur couleur par classe.
-                        class_names = tracked.data.get("class_name")
-                        groups = {"person": [], "motorcycle": [], "vehicle": []}
-                        for idx in unknown_indices:
-                            if class_names is not None:
-                                raw_name = str(class_names[idx])
-                            elif tracked.class_id is not None:
-                                raw_name = str(predictions.names[int(tracked.class_id[idx])])
-                            else:
-                                raw_name = ""
-                            normalized = raw_name.lower().strip()
-                            if normalized == "person":
-                                groups["person"].append(idx)
-                            elif normalized in {"motorcycle", "motorbike", "bike"}:
-                                groups["motorcycle"].append(idx)
-                            else:
-                                groups["vehicle"].append(idx)
-                        for group, indices in groups.items():
-                            if indices:
-                                image = self.triangle_class_annotators[group].annotate(
-                                    scene=image,
-                                    detections=tracked[np.asarray(indices, dtype=int)],
-                                )
-                elif annotation_mode in self.box_annotators:
-                    if not self.zones_enabled:
-                        if getattr(self, "per_class_no_zone_annotations", False):
-                            class_names = tracked.data.get("class_name")
-                            if class_names is None and tracked.class_id is not None:
-                                class_names = [predictions.names[int(class_id)] for class_id in tracked.class_id]
-                            class_names = list(class_names) if class_names is not None else []
-                            for name, annotator in self.no_zone_class_box_annotators[annotation_mode].items():
-                                indices = [i for i, raw_name in enumerate(class_names)
-                                           if str(raw_name).lower().strip() == name]
-                                if indices:
-                                    image = annotator.annotate(scene=image, detections=tracked[np.asarray(indices, dtype=int)])
-                        else:
-                            image = self.no_zone_box_annotators[annotation_mode].annotate(
-                                scene=image, detections=tracked
-                            )
-                    else:
-                        class_names = tracked.data.get("class_name")
-                        if class_names is None and tracked.class_id is not None:
-                            class_names = [predictions.names[int(class_id)] for class_id in tracked.class_id]
-                        class_names = list(class_names) if class_names is not None else []
-                        for name, annotator in self.box_annotators[annotation_mode].items():
-                            indices = [
-                                idx for idx in unknown_indices
-                                if canonical_class_name(class_names[idx]) == name
-                            ]
-                            if indices:
-                                image = annotator.annotate(
-                                    scene=image,
-                                    detections=tracked[np.asarray(indices, dtype=int)],
-                                )
-                elif annotation_mode == "Carte de chaleur":
-                    image = self.heat_map_annotator.annotate(scene=image, detections=tracked)
-                else:
-                    if not self.zones_enabled:
-                        if getattr(self, "per_class_no_zone_annotations", False):
-                            class_names = tracked.data.get("class_name")
-                            if class_names is None and tracked.class_id is not None:
-                                class_names = [predictions.names[int(class_id)] for class_id in tracked.class_id]
-                            class_names = list(class_names) if class_names is not None else []
-                            for name, annotator in self.no_zone_class_corner_annotators.items():
-                                indices = [i for i, raw_name in enumerate(class_names)
-                                           if str(raw_name).lower().strip() == name]
-                                if indices:
-                                    image = annotator.annotate(scene=image, detections=tracked[np.asarray(indices, dtype=int)])
-                        else:
-                            image = self.unknown_corner_annotator.annotate(
-                                scene=image, detections=tracked
-                            )
-                    else:
-                        if unknown_indices:
-                            image = self.unknown_corner_annotator.annotate(
-                                scene=image, detections=tracked[np.asarray(unknown_indices, dtype=int)]
-                            )
-                if self.zones_enabled and annotation_mode != "Carte de chaleur":
-                    for origin, indices in annotation_indices.items():
+                            vehicle_indices.append(index)
+                    visible = vehicle_indices
+                visible_tracks = tracked[np.asarray(visible, dtype=int)]
+                visible_positions = {index: position for position, index in enumerate(visible)}
+                visible_unknown = [visible_positions[i] for i in unknown_indices if i in visible_positions]
+                visible_origins = {
+                    origin: [visible_positions[i] for i in indices if i in visible_positions]
+                    for origin, indices in annotation_indices.items()
+                }
+                if annotation_mode != "Aucun":
+                    if annotation_mode == "Icônes":
+                        class_names = [
+                            canonical_class_name(predictions.names[int(class_id)])
+                            for class_id in visible_tracks.class_id
+                        ] if visible_tracks.class_id is not None else []
+                        indices = [i for i, name in enumerate(class_names)
+                                   if name in {"car", "truck", "motorcycle", "person", "bus"}]
                         if indices:
-                            styles = self.origin_annotators[origin]
-                            image = styles.get(annotation_mode, styles["Actuelle"]).annotate(
-                                scene=image, detections=tracked[np.asarray(indices, dtype=int)]
+                            image = self.class_icons.annotate(
+                                image, visible_tracks[np.asarray(indices, dtype=int)],
+                                [class_names[i] for i in indices], keep_visible=True,
                             )
+                    elif annotation_mode == "Triangles":
+                        if not self.zones_enabled:
+                            if getattr(self, "per_class_no_zone_annotations", False):
+                                class_names = visible_tracks.data.get("class_name")
+                                if class_names is None and visible_tracks.class_id is not None:
+                                    class_names = [predictions.names[int(class_id)] for class_id in visible_tracks.class_id]
+                                class_names = list(class_names) if class_names is not None else []
+                                for class_name, annotator in self.no_zone_class_triangle_annotators.items():
+                                    indices = [i for i, raw_name in enumerate(class_names)
+                                               if str(raw_name).lower().strip() == class_name]
+                                    if indices:
+                                        image = annotator.annotate(scene=image, detections=visible_tracks[np.asarray(indices, dtype=int)])
+                            else:
+                                image = self.triangle_annotator.annotate(scene=image, detections=visible_tracks)
+                        else:
+                            # En mode zoné, les triangles gardent leur couleur par classe.
+                            class_names = visible_tracks.data.get("class_name")
+                            groups = {"person": [], "motorcycle": [], "truck": [], "bus": [], "vehicle": []}
+                            for idx in visible_unknown:
+                                if class_names is not None:
+                                    raw_name = str(class_names[idx])
+                                elif visible_tracks.class_id is not None:
+                                    raw_name = str(predictions.names[int(visible_tracks.class_id[idx])])
+                                else:
+                                    raw_name = ""
+                                normalized = canonical_class_name(raw_name)
+                                if normalized == "person":
+                                    groups["person"].append(idx)
+                                elif normalized in {"truck", "bus"}:
+                                    groups[normalized].append(idx)
+                                elif normalized == "motorcycle":
+                                    groups["motorcycle"].append(idx)
+                                else:
+                                    groups["vehicle"].append(idx)
+                            for group, indices in groups.items():
+                                if indices:
+                                    image = (getattr(self, "no_zone_class_triangle_annotators", {}).get(group) or self.triangle_class_annotators.get(group, self.triangle_class_annotators["vehicle"])).annotate(
+                                        scene=image,
+                                        detections=visible_tracks[np.asarray(indices, dtype=int)],
+                                    )
+                    elif annotation_mode in self.box_annotators:
+                        if not self.zones_enabled:
+                            if getattr(self, "per_class_no_zone_annotations", False):
+                                class_names = visible_tracks.data.get("class_name")
+                                if class_names is None and visible_tracks.class_id is not None:
+                                    class_names = [predictions.names[int(class_id)] for class_id in visible_tracks.class_id]
+                                class_names = list(class_names) if class_names is not None else []
+                                for name, annotator in self.no_zone_class_box_annotators[annotation_mode].items():
+                                    indices = [i for i, raw_name in enumerate(class_names)
+                                               if canonical_class_name(raw_name) == name]
+                                    if indices:
+                                        image = annotator.annotate(scene=image, detections=visible_tracks[np.asarray(indices, dtype=int)])
+                            else:
+                                image = self.no_zone_box_annotators[annotation_mode].annotate(
+                                    scene=image, detections=visible_tracks
+                                )
+                        else:
+                            class_names = visible_tracks.data.get("class_name")
+                            if class_names is None and visible_tracks.class_id is not None:
+                                class_names = [predictions.names[int(class_id)] for class_id in visible_tracks.class_id]
+                            class_names = list(class_names) if class_names is not None else []
+                            for name, annotator in self.box_annotators[annotation_mode].items():
+                                indices = [
+                                    idx for idx in visible_unknown
+                                    if canonical_class_name(class_names[idx]) == name
+                                ]
+                                if indices:
+                                    image = annotator.annotate(
+                                        scene=image,
+                                        detections=visible_tracks[np.asarray(indices, dtype=int)],
+                                    )
+                    elif annotation_mode == "Carte de chaleur":
+                        image = self.heat_map_annotator.annotate(scene=image, detections=visible_tracks)
+                    else:
+                        if not self.zones_enabled:
+                            if getattr(self, "per_class_no_zone_annotations", False):
+                                class_names = visible_tracks.data.get("class_name")
+                                if class_names is None and visible_tracks.class_id is not None:
+                                    class_names = [predictions.names[int(class_id)] for class_id in visible_tracks.class_id]
+                                class_names = list(class_names) if class_names is not None else []
+                                for name, annotator in self.no_zone_class_corner_annotators.items():
+                                    indices = [i for i, raw_name in enumerate(class_names)
+                                               if str(raw_name).lower().strip() == name]
+                                    if indices:
+                                        image = annotator.annotate(scene=image, detections=visible_tracks[np.asarray(indices, dtype=int)])
+                            else:
+                                image = self.unknown_corner_annotator.annotate(
+                                    scene=image, detections=visible_tracks
+                                )
+                        else:
+                            if visible_unknown:
+                                image = self.unknown_corner_annotator.annotate(
+                                    scene=image, detections=visible_tracks[np.asarray(visible_unknown, dtype=int)]
+                                )
+                    if self.zones_enabled and annotation_mode not in {"Carte de chaleur", "Icônes"}:
+                        for origin, indices in visible_origins.items():
+                            if indices:
+                                styles = self.origin_annotators[origin]
+                                image = styles.get(annotation_mode, styles["Actuelle"]).annotate(
+                                    scene=image, detections=visible_tracks[np.asarray(indices, dtype=int)]
+                                )
                 for name, counter in self.line_counters.items():
                     self.draw_line_counts(image, name, counter)
                 # Étiquette centrée dans chaque détection, avec sa classe et son score.
@@ -2889,6 +2805,9 @@ class Demo(ctk.CTk):
                         class_name = ""
                     class_name = canonical_class_name(class_name)
                     if class_name not in DETECTABLE_CLASSES:
+                        detection_labels.append("")
+                        continue
+                    if tracked.tracker_id is not None and int(tracked.tracker_id[detection_index]) in marker_hidden_ids:
                         detection_labels.append("")
                         continue
                     display_name = {
@@ -2914,78 +2833,46 @@ class Demo(ctk.CTk):
                             cv2.putText(image, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
                     detection_labels.append(display_name)
 
-                if getattr(self, "show_detection_labels", None) is None or self.show_detection_labels.get():
-                    if not self.zones_enabled:
-                        if getattr(self, "per_class_no_zone_annotations", False):
-                            for class_name, annotator in self.label_annotators.items():
-                                indices = [i for i, raw_name in enumerate(class_names)
-                                           if canonical_class_name(raw_name) == class_name and detection_labels[i]]
-                                if indices:
-                                    image = annotator.annotate(scene=image,
-                                        detections=tracked[np.asarray(indices, dtype=int)],
-                                        labels=[detection_labels[index] for index in indices])
-                        else:
-                            indices = [index for index, label in enumerate(detection_labels) if label]
-                            if indices:
-                                image = self.no_zone_label_annotator.annotate(
-                                    scene=image,
-                                    detections=tracked[np.asarray(indices, dtype=int)],
-                                    labels=[detection_labels[index] for index in indices],
-                                )
-                    else:
-                        for class_name, annotator in self.label_annotators.items():
-                            indices = [
-                                index for index, raw_name in enumerate(class_names)
-                                if canonical_class_name(raw_name) == class_name
-                            ]
-                            if indices:
-                                image = annotator.annotate(
-                                    scene=image,
-                                    detections=tracked[np.asarray(indices, dtype=int)],
-                                    labels=[detection_labels[index] for index in indices],
-                                )
+                if self.show_detection_labels.get():
+                    for index, label in enumerate(detection_labels):
+                        if label:
+                            self.draw_class_badge(image, tracked.xyxy[index], label, canonical_class_name(class_names[index]))
 
-                # Un arrêt confirmé dans une zone reçoit un cadre rouge et une
-                # étiquette dédiée, distincte du crop de surveillance existant.
-                red = (30, 30, 245)
-                red_thickness = max(3, round(image.shape[1] / 500))
-                for alert in [*self.stationary_alerts.values(), *self.forbidden_zone_alerts.values(), *self.line_wrong_way_alerts.values()]:
-                    x1, y1, x2, y2 = map(int, alert["box"])
-                    cv2.rectangle(image, (x1, y1), (x2, y2), red, red_thickness, cv2.LINE_AA)
-                    message = (
-                        f"STOP {alert['seconds']:.1f} s"
-                        if alert.get("type") == "VEHICULE IMMOBILE"
-                        else f"{alert.get('line', 'Ligne')} - SENS INVERSE"
-                        if alert.get("type") == "SENS INVERSE"
-                        else f"{alert.get('zone', 'ZT')} - {alert['seconds']:.1f} s"
+                for track_id, (anchor, boundary, _, distance_m, box) in approach_guides.items():
+                    if track_id in icon_only_ids:
+                        continue
+                    color = (40, 45, 245)
+                    start, end = (tuple(round(float(value)) for value in point) for point in (anchor, boundary))
+                    cv2.line(image, start, end, color, 2, cv2.LINE_AA)
+                    cv2.circle(image, end, 4, color, -1, cv2.LINE_AA)
+                    image = self.traffic_icons.annotate(
+                        image, sv.Detections(xyxy=np.asarray([box], dtype=float)),
+                        ["zone-approach"], keep_visible=True,
                     )
-                    font_scale = max(0.58, min(0.95, image.shape[1] / 1900.0))
-                    text_size, baseline = cv2.getTextSize(
-                        message, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 2
+                    if distance_m is None:
+                        continue
+                    label = f"~{distance_m:.1f} m"
+                    (width, height), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, .55, 1)
+                    x = max(2, min(image.shape[1] - width - 5, (start[0] + end[0]) // 2))
+                    y = max(height + 4, min(image.shape[0] - baseline - 5, (start[1] + end[1]) // 2 - 4))
+                    cv2.rectangle(image, (x-2, y-height-3), (x+width+3, y+baseline+2), (18,18,18), -1)
+                    cv2.putText(image, label, (x,y), cv2.FONT_HERSHEY_SIMPLEX, .55, (255,255,255), 1, cv2.LINE_AA)
+                for alert, icon_key in icon_alerts:
+                    alert_box = np.asarray([alert["box"]], dtype=float)
+                    image = self.traffic_icons.annotate(
+                        image, sv.Detections(xyxy=alert_box), [icon_key], keep_visible=True
                     )
-                    center_x, center_y = (x1 + x2) // 2, (y1 + y2) // 2
-                    label_left = max(
-                        0,
-                        min(image.shape[1] - text_size[0] - 12, center_x - (text_size[0] + 12) // 2),
-                    )
-                    label_top = max(
-                        0,
-                        min(image.shape[0] - text_size[1] - baseline - 8, center_y - (text_size[1] + baseline + 8) // 2),
-                    )
-                    label_right = min(image.shape[1] - 1, label_left + text_size[0] + 12)
-                    label_bottom = min(image.shape[0] - 1, label_top + text_size[1] + baseline + 8)
-                    cv2.rectangle(image, (label_left, label_top), (label_right, label_bottom), red, -1)
-                    cv2.putText(
-                        image,
-                        message,
-                        (label_left + 6, label_bottom - baseline - 4),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        font_scale,
-                        (255, 255, 255),
-                        2,
-                        cv2.LINE_AA,
-                    )
-                current_events = [*self.stationary_alerts.values(), *self.forbidden_zone_alerts.values(), *self.line_wrong_way_alerts.values()]
+                    if icon_key in {"stop", "warning"}:
+                        x1, y1, x2, y2 = map(int, alert["box"])
+                        self.draw_stop_duration(image, (x1 + x2) // 2, y1, float(alert["seconds"]))
+                for event in self.zone_wait_alerts.values():
+                    x1, y1, x2, y2 = event["box"]
+                    wait_box = np.asarray([[x1, y1, x2, y2]], dtype=float)
+                    if event["track_id"] in icon_only_ids:
+                        wait_box[:, [0, 2]] += self.traffic_icons.size + 4
+                    image = self.traffic_icons.annotate(image, sv.Detections(xyxy=wait_box), ["wait"], keep_visible=True)
+                    self.draw_stop_duration(image, int((wait_box[0, 0]+wait_box[0, 2])/2), int(y1), event["seconds"])
+                current_events = self.active_object_alerts()
                 for alert in current_events:
                     event_key = str(alert.get("event_key", ""))
                     if event_key and event_key not in self.event_snapshots:
@@ -3294,6 +3181,106 @@ class Demo(ctk.CTk):
             if len(speed_pixels) > 1:
                 self.canvas.create_line(*[coordinate for point in speed_pixels for coordinate in point], fill="#ff1f2d", width=2)
 
+    def zone_distance_meters(self, anchor, polygon: np.ndarray) -> float | None:
+        if self.speed_transform is None:
+            return None
+        points = np.vstack([anchor, polygon]).astype(np.float32).reshape(-1, 1, 2)
+        projected = cv2.perspectiveTransform(points, self.speed_transform).reshape(-1, 2)
+        if not np.isfinite(projected).all():
+            return None
+        _, distance = self.distance_to_zone(tuple(projected[0]), projected[1:])
+        return round(distance, 2)
+
+    @staticmethod
+    def distance_to_zone(anchor: tuple[float, float], polygon: np.ndarray) -> tuple[np.ndarray, float]:
+        edges = np.roll(polygon, -1, axis=0) - polygon
+        offsets = np.asarray(anchor, dtype=float) - polygon
+        lengths_squared = np.einsum("ij,ij->i", edges, edges)
+        position = np.divide(np.einsum("ij,ij->i", offsets, edges), lengths_squared,
+                             out=np.zeros(len(edges)), where=lengths_squared > 0)
+        projections = polygon + np.clip(position, 0, 1)[:, None] * edges
+        distances = np.linalg.norm(projections - anchor, axis=1)
+        nearest = int(np.argmin(distances))
+        return projections[nearest], float(distances[nearest])
+
+    @staticmethod
+    def draw_stop_duration(image: np.ndarray, center_x: int, top: int, seconds: float, *, prefix: str = "") -> None:
+        label = f"{prefix}{seconds:.1f} s"
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        (width, height), baseline = cv2.getTextSize(label, font, .55, 2)
+        x = max(2, min(image.shape[1] - width - 5, center_x + 19))
+        y = max(height + 4, min(image.shape[0] - baseline - 5, top - 7))
+        cv2.rectangle(image, (x - 2, y - height - 3), (x + width + 3, y + baseline + 2), (20, 20, 190), -1)
+        cv2.putText(image, label, (x, y), font, .55, (255, 255, 255), 2, cv2.LINE_AA)
+
+    def draw_marker_glow(self, image: np.ndarray, box: np.ndarray, color_hex: str, *, rounded: bool) -> None:
+        height, width = image.shape[:2]
+        x1, y1, x2, y2 = map(int, box)
+        left, top, right, bottom = max(0, x1), max(0, y1), min(width, x2), min(height, y2)
+        w, h = right - left, bottom - top
+        if min(w, h) < 5:
+            return
+        mask = np.zeros((h + 2, w + 2), dtype=np.uint8)
+        radius = min(12, min(w, h) // 5) if rounded else 0
+        if radius:
+            cv2.rectangle(mask, (1 + radius, 1), (w - radius, h), 255, -1)
+            cv2.rectangle(mask, (1, 1 + radius), (w, h - radius), 255, -1)
+            for x in (1 + radius, w - radius):
+                for y in (1 + radius, h - radius):
+                    cv2.circle(mask, (x, y), radius, 255, -1)
+        else:
+            mask[1:-1, 1:-1] = 255
+        distance = cv2.distanceTransform(mask, cv2.DIST_L2, 3)[1:-1, 1:-1]
+        depth = min(18.0, max(3.0, min(w, h) * 0.2))
+        opacity = np.maximum(0.0, 1.0 - (distance - 0.9) / depth) ** 2
+        opacity *= (mask[1:-1, 1:-1] != 0) * (0.68 * self.marker_glow_percent / 100)
+        alpha = opacity[:, :, None]
+        color = np.asarray([int(color_hex[i:i+2], 16) for i in (5, 3, 1)], dtype=np.float32)
+        region = image[top:bottom, left:right]
+        region[:] = region * (1.0 - alpha) + color * alpha
+
+    def draw_person_corners(self, image: np.ndarray, box: np.ndarray) -> None:
+        x1, y1, x2, y2 = map(float, box)
+        w, h = x2 - x1, y2 - y1
+        if w < 3 or h < 4:
+            return
+        ratio = self.marker_size_percent / 100
+        horizontal = max(1, round(w * min(.33, .24 * ratio)))
+        vertical = max(1, round(h * min(.28, .18 * ratio)))
+        thickness = max(1, min(round(2 * ratio), round(w / 8)))
+        color_hex = self.class_annotation_colors.get("person", "#3b82f6")
+        color = tuple(int(color_hex[i:i + 2], 16) for i in (5, 3, 1))
+        for x, y, dx, dy in ((x1,y1,1,1), (x2,y1,-1,1), (x1,y2,1,-1), (x2,y2,-1,-1)):
+            corner = (round(x), round(y))
+            cv2.line(image, corner, (round(x + dx * horizontal), round(y)), color, thickness, cv2.LINE_AA)
+            cv2.line(image, corner, (round(x), round(y + dy * vertical)), color, thickness, cv2.LINE_AA)
+
+    def draw_class_badge(self, image: np.ndarray, box: np.ndarray, label: str, class_name: str) -> None:
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        ratio = self.label_size_percent / 100
+        scale = min(0.72, max(0.44, image.shape[1] / 2300)) * ratio
+        pad_x, pad_y = round(7 * ratio), round(4 * ratio)
+        (text_w, text_h), baseline = cv2.getTextSize(label, font, scale, 1)
+        width, height = text_w + 2 * pad_x, text_h + baseline + 2 * pad_y
+        if width > image.shape[1] or height > image.shape[0]:
+            return
+        x = max(0, min(image.shape[1] - width, round((box[0] + box[2] - width) / 2)))
+        y = max(0, min(image.shape[0] - height, round((box[1] + box[3] - height) / 2)))
+        right, bottom = x + width - 1, y + height - 1
+        radius = min(round(6 * ratio), (height - 1) // 2)
+        color_hex = self._accent_hex() if hasattr(self, "_accent_hex") else (
+            TRAFFIC_RED if self.annotation_red.get() else TRAFFIC_GREEN
+        )
+        color_hex = self.class_annotation_colors.get(class_name, color_hex)
+        badge_color = tuple(int(color_hex[index:index + 2], 16) for index in (5, 3, 1))
+        cv2.rectangle(image, (x + radius, y), (right - radius, bottom), badge_color, -1)
+        cv2.rectangle(image, (x, y + radius), (right, bottom - radius), badge_color, -1)
+        for cx in (x + radius, right - radius):
+            for cy in (y + radius, bottom - radius):
+                cv2.circle(image, (cx, cy), radius, badge_color, -1, cv2.LINE_AA)
+        cv2.putText(image, label, (x + pad_x, y + pad_y + text_h),
+                    font, scale, (255, 255, 255), 1, cv2.LINE_AA)
+
     def draw_line_counts(self, image, name, counter):
         start, end = np.asarray(self.count_lines[name], dtype=float)
         delta = end - start
@@ -3332,7 +3319,8 @@ class Demo(ctk.CTk):
             if len(points) < 3:
                 continue
             shape = np.asarray(points, np.int32)
-            cv2.polylines(image, [shape], True, (80, 230, 80), 3)
+            color = self.parking_outline_color(name) if name in self.parking_zones else (80, 230, 80)
+            cv2.polylines(image, [shape], True, color, 3)
             x, y = map(int, np.mean(shape, axis=0))
             cv2.putText(image, name, (max(5, x - 30), max(22, y)), cv2.FONT_HERSHEY_SIMPLEX, 0.68, (80, 230, 80), 2, cv2.LINE_AA)
         for name, points in self.count_lines.items():
