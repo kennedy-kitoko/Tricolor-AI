@@ -9,7 +9,7 @@ import shutil
 import threading
 import time
 import ctypes
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -106,6 +106,15 @@ class SpeedCalibration(BaseModel):
     length_m: float = Field(gt=0, allow_inf_nan=False)
 
 
+def approach_polygons(zones):
+    return {
+        f"Voie {direction} · {role}": points
+        for direction, roles in zones.items()
+        for role, points in roles.items()
+        if len(points) >= 3
+    }
+
+
 class ZoneProfile(BaseModel):
     """Format validé d'un fichier zones_*.json."""
 
@@ -148,7 +157,8 @@ class ZoneProfile(BaseModel):
                     raise ValueError(f"Zone {direction}/{role} absente du profil.")
                 if points and len(points) < 3:
                     raise ValueError(f"Zone {direction}/{role} : au moins 3 sommets requis.")
-        unknown_forbidden_zones = (self.forbidden_zones | self.named_zones) - set(self.custom_zones)
+        rule_names = set(self.custom_zones) | set(approach_polygons(self.zones))
+        unknown_forbidden_zones = (self.forbidden_zones | self.named_zones) - rule_names
         if unknown_forbidden_zones:
             raise ValueError(f"Zones interdites sans polygone : {', '.join(sorted(unknown_forbidden_zones))}.")
         if any(not name.strip() or len(points) != 2 for name, points in self.count_lines.items()):
@@ -165,7 +175,7 @@ class ZoneProfile(BaseModel):
         if any(not name.strip() or not math.isfinite(seconds) or seconds <= 0
                for name, seconds in self.forbidden_thresholds.items()):
             raise ValueError("Le délai de présence interdite doit être positif pour chaque zone.")
-        if (set(self.stationary_thresholds) | set(self.zone_vehicle_thresholds) | set(self.forbidden_thresholds)) - set(self.custom_zones):
+        if (set(self.stationary_thresholds) | set(self.zone_vehicle_thresholds) | set(self.forbidden_thresholds)) - rule_names:
             raise ValueError("Un seuil référence une zone absente du profil.")
         return self
 
@@ -226,6 +236,7 @@ class AdaptiveConfig(BaseModel):
 class LinePassage(BaseModel):
     line: str
     vehicle_class: str
+    track_id: int | None = None
     direction: Literal["in", "out"]
     elapsed_seconds: float = Field(ge=0)
     wrong_way: bool
@@ -484,6 +495,7 @@ class Demo(ctk.CTk):
         self.zone_detectors = {d: {"in": None, "out": None} for d in DIRECTIONS}
         self.draft = []
         self.routes = defaultdict(set)
+        self.route_classes = defaultdict(Counter)
         self.tracks = {}
         self.traversal_history = deque(maxlen=120)
         self.total_crossed_vehicles = 0
@@ -642,6 +654,16 @@ class Demo(ctk.CTk):
             text_padding=5,
             text_position=sv.Position.CENTER,
         )
+        self.origin_annotators = {}
+        for direction, hex_color in COLORS.items():
+            color = sv.Color.from_hex(hex_color)
+            self.origin_annotators[direction] = {
+                "Triangles": sv.TriangleAnnotator(color=color, base=22, height=22, outline_thickness=2),
+                "Points": sv.DotAnnotator(color=color, radius=8, outline_thickness=2),
+                "Boîtes": sv.BoxAnnotator(color=color, thickness=4),
+                "Boîtes arrondies": sv.RoundBoxAnnotator(color=color, thickness=4),
+                "Actuelle": sv.BoxCornerAnnotator(color=color, thickness=4, corner_length=30),
+            }
         self.person_blur_annotator = sv.BlurAnnotator()
         self.heat_map_annotator = sv.HeatMapAnnotator()
         self.trace_annotator = sv.TraceAnnotator(
@@ -2165,6 +2187,7 @@ class Demo(ctk.CTk):
         self.tracked_for_click = None
         self.selected_track_id = None
         self.routes = defaultdict(set)
+        self.route_classes = defaultdict(Counter)
         self.traversal_history.clear()
         self.total_crossed_vehicles = 0
         self.average_traversal_seconds = 0.0
@@ -2208,7 +2231,7 @@ class Demo(ctk.CTk):
                 detector.frame_resolution_wh = (width, height)
                 detector.mask = sv.polygon_to_mask(polygon=polygon, resolution_wh=(width + 1, height + 1))
                 self.zone_detectors[direction][role] = detector
-        for name, points in self.custom_zones.items():
+        for name, points in self.rule_polygons().items():
             if len(points) < 3:
                 continue
             polygon = np.asarray(points, dtype=np.int32)
@@ -2218,6 +2241,13 @@ class Demo(ctk.CTk):
             detector.frame_resolution_wh = (width, height)
             detector.mask = sv.polygon_to_mask(polygon=polygon, resolution_wh=(width + 1, height + 1))
             self.custom_zone_detectors[name] = detector
+
+    def rule_polygons(self):
+        approaches = approach_polygons(self.zones)
+        return {**self.custom_zones, **{
+            name: points for name, points in approaches.items()
+            if name in self.named_zone_names or name in self.forbidden_zone_names
+        }}
 
     def pause(self):
         self.running = False
@@ -2519,6 +2549,8 @@ class Demo(ctk.CTk):
                             self.report_line_passages.append({
                                 "line": name,
                                 "vehicle_class": vehicle_class,
+                                "track_id": int(tracked.tracker_id[detection_index])
+                                if tracked.tracker_id is not None else None,
                                 "direction": direction,
                                 "elapsed_seconds": (self.index - 1) / self.fps,
                                 "wrong_way": checks_direction and direction != expected_direction,
@@ -2587,6 +2619,7 @@ class Demo(ctk.CTk):
                         for dest in here_out:
                             if dest not in state["outs"]:
                                 self.routes[(state["origin"],dest)].add(tid)
+                                self.route_classes[(state["origin"], dest)][raw_speed_class or "unknown"] += 1
                                 state["outs"].add(dest)
                                 if not state["counted_crossing"] and state["entry_time"] is not None:
                                     traversal = max(0.0, now - state["entry_time"])
@@ -2625,7 +2658,7 @@ class Demo(ctk.CTk):
                     # au-delà du délai défini pour cette zone.
                     forbidden_entries = state.setdefault("forbidden_entries", {})
                     for name, forbidden_classes in self.forbidden_zone_classes.items():
-                        zone_points = self.custom_zones.get(name, [])
+                        zone_points = self.rule_polygons().get(name, [])
                         inside = near = False
                         if len(zone_points) >= 3:
                             # Evaluate the saved polygon in source-frame pixels
@@ -2758,7 +2791,7 @@ class Demo(ctk.CTk):
                         # En mode zoné, les triangles gardent leur couleur par classe.
                         class_names = tracked.data.get("class_name")
                         groups = {"person": [], "motorcycle": [], "vehicle": []}
-                        for idx in range(len(tracked)):
+                        for idx in unknown_indices:
                             if class_names is not None:
                                 raw_name = str(class_names[idx])
                             elif tracked.class_id is not None:
@@ -2801,8 +2834,8 @@ class Demo(ctk.CTk):
                         class_names = list(class_names) if class_names is not None else []
                         for name, annotator in self.box_annotators[annotation_mode].items():
                             indices = [
-                                idx for idx, class_name in enumerate(class_names)
-                                if str(class_name).lower().strip() == name
+                                idx for idx in unknown_indices
+                                if canonical_class_name(class_names[idx]) == name
                             ]
                             if indices:
                                 image = annotator.annotate(
@@ -2828,18 +2861,19 @@ class Demo(ctk.CTk):
                                 scene=image, detections=tracked
                             )
                     else:
-                        for direction in DIRECTIONS:
-                            indices = annotation_indices[direction]
-                            if indices:
-                                image = self.corner_annotators[direction].annotate(
-                                    scene=image, detections=tracked[np.asarray(indices, dtype=int)]
-                                )
                         if unknown_indices:
                             image = self.unknown_corner_annotator.annotate(
                                 scene=image, detections=tracked[np.asarray(unknown_indices, dtype=int)]
                             )
+                if self.zones_enabled and annotation_mode != "Carte de chaleur":
+                    for origin, indices in annotation_indices.items():
+                        if indices:
+                            styles = self.origin_annotators[origin]
+                            image = styles.get(annotation_mode, styles["Actuelle"]).annotate(
+                                scene=image, detections=tracked[np.asarray(indices, dtype=int)]
+                            )
                 for name, counter in self.line_counters.items():
-                    image = self.line_annotator.annotate(frame=image, line_counter=counter)
+                    self.draw_line_counts(image, name, counter)
                 # Étiquette centrée dans chaque détection, avec sa classe et son score.
                 class_names = tracked.data.get("class_name")
                 if class_names is None and tracked.class_id is not None:
@@ -3260,6 +3294,39 @@ class Demo(ctk.CTk):
             if len(speed_pixels) > 1:
                 self.canvas.create_line(*[coordinate for point in speed_pixels for coordinate in point], fill="#ff1f2d", width=2)
 
+    def draw_line_counts(self, image, name, counter):
+        start, end = np.asarray(self.count_lines[name], dtype=float)
+        delta = end - start
+        length = float(np.linalg.norm(delta))
+        if length < 1:
+            return
+        # Supervision counts IN on the negative cross-product side.
+        normal = np.array([delta[1], -delta[0]]) / length
+        midpoint = (start + end) / 2
+        color_hex = self._accent_hex() if hasattr(self, "_accent_hex") else TRAFFIC_GREEN
+        color = tuple(int(color_hex[index:index + 2], 16) for index in (5, 3, 1))
+        point = lambda xy: tuple(map(int, np.rint(xy)))
+        cv2.line(image, point(start), point(end), color, 3, cv2.LINE_AA)
+        direction = 1 if self.count_line_directions.get(name, "in") == "in" else -1
+        arrow_center = start + delta * 0.25
+        cv2.arrowedLine(image, point(arrow_center - direction * normal * 12),
+                        point(arrow_center + direction * normal * 12), color, 2, cv2.LINE_AA, tipLength=0.35)
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        scale = min(0.78, max(0.45, image.shape[1] / 2200))
+        padding = 4
+        for sign, label in ((1, f"IN {counter.in_count}"), (-1, f"OUT {counter.out_count}")):
+            (width, height), baseline = cv2.getTextSize(label, font, scale, 2)
+            half_w = width / 2 + padding
+            half_h = (height + baseline) / 2 + padding
+            gap = abs(normal[0]) * half_w + abs(normal[1]) * half_h + 5
+            x, y = midpoint + sign * gap * normal
+            left = max(0, min(image.shape[1] - width - 2 * padding, round(x - half_w)))
+            top = max(0, min(image.shape[0] - height - baseline - 2 * padding, round(y - half_h)))
+            cv2.rectangle(image, (left, top), (left + width + 2 * padding, top + height + baseline + 2 * padding),
+                          (250, 250, 250), -1)
+            cv2.putText(image, label, (left + padding, top + height + padding),
+                        font, scale, (15, 15, 15), 2, cv2.LINE_AA)
+
     def render_zones(self, image):
         for name, points in self.custom_zones.items():
             if len(points) < 3:
@@ -3271,11 +3338,6 @@ class Demo(ctk.CTk):
         for name, points in self.count_lines.items():
             start, end = np.asarray(points, dtype=int)
             cv2.line(image, tuple(start), tuple(end), (255, 255, 255), 3, cv2.LINE_AA)
-            counter = self.line_counters.get(name)
-            if counter:
-                expected = self.count_line_directions.get(name, "in").upper()
-                cv2.putText(image, f"{name} {expected} | IN {counter.in_count} | OUT {counter.out_count}",
-                            tuple(start), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2, cv2.LINE_AA)
         for d in DIRECTIONS:
             for role in ("in","out"):
                 points = self.zones[d][role]

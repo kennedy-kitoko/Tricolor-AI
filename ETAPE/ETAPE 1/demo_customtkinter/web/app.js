@@ -87,6 +87,29 @@
     $("stop-events").innerHTML=eventCards(data.stops,"Véhicule immobilisé");$("forbidden-events").innerHTML=eventCards(data.forbidden_alerts,"Présence interdite");$("wrong-events").innerHTML=eventCards(data.wrong_way_alerts,"Sens inverse");}
   function eventCards(items,label){return items?.length?items.map(item=>{const when=item.timestamp?new Date(item.timestamp).toLocaleString("fr-FR",{dateStyle:"full",timeStyle:"medium"}):"Date indisponible";return `<div class="event"><b>${esc(translated(label))} · ${esc(displayClass(item.class||""))}</b><small>${esc(item.zone||item.line||"")} · ${Number(item.seconds||0).toFixed(1)} s · suivi #${esc(item.track_id??"—")}</small><small>${esc(when)}${item.location?` · ${esc(item.location)}`:""}</small>${item.image_url?`<a class="event-image-link" href="${esc(item.image_url)}" target="_blank" rel="noopener"><img class="event-image" src="${esc(item.image_url)}" alt="Frame annotée de l’événement" loading="lazy"><span>Ouvrir l’image complète</span></a>`:""}</div>`}).join(""):`<p class="muted">${translated("Aucun événement actif.")}</p>`}
   function table(headers,rows){return `<table class="data-table"><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.length?rows.map(row=>`<tr>${row.map(cell=>`<td>${cell}</td>`).join("")}</tr>`).join(""):`<tr><td colspan="${headers.length}" class="muted">Aucune donnée disponible</td></tr>`}</tbody></table>`}
+  const liveLineClass = $("live-line-class");
+  for (const [key, label] of classes) liveLineClass.add(new Option(label, key));
+  liveLineClass.onchange = () => renderLiveLines(state.live?.lines);
+  function renderLiveLines(lines) {
+    const entries = Object.entries(lines || {});
+    const selected = liveLineClass.value;
+    const aliases = {voiture:"car", camion:"truck", moto:"motorcycle", motorbike:"motorcycle", bike:"motorcycle",
+      personne:"person", men:"person", pedestrian:"person", autobus:"bus"};
+    const breakdown = counts => Object.entries(counts || {}).filter(([name]) =>
+      !selected || (aliases[name] || name) === selected);
+    const sum = entries => entries.reduce((total, [, count]) => total + Number(count || 0), 0);
+    const direction = (label, total, counts) => `<div class="live-direction"><span>${label} <b>${total}</b></span>
+      <small>${counts.filter(([, count]) => Number(count) > 0).map(([name, count]) =>
+        `${esc(displayClass(name))} ${Number(count)}`).join(" · ") || "Aucun passage"}</small></div>`;
+    $("live-line-overview").innerHTML = entries.length ? entries.map(([name, line]) => {
+      const incoming = breakdown(line.in);
+      const outgoing = breakdown(line.out);
+      const inTotal = selected ? sum(incoming) : Number(line.in_total ?? sum(incoming));
+      const outTotal = selected ? sum(outgoing) : Number(line.out_total ?? sum(outgoing));
+      return `<article class="live-metric-card"><header><b>${esc(name)}</b><span>${selected ? "Total filtré" : "Total passages"} ${inTotal + outTotal}</span></header>
+        ${direction("IN", inTotal, incoming)}${direction("OUT", outTotal, outgoing)}</article>`;
+    }).join("") : '<span class="muted">Aucune ligne configurée</span>';
+  }
   function renderMetrics(data){const lineEntries=Object.entries(data.lines||{});const zoneEntries=data.zones||[];const totals=Object.values(data.classes||{}).reduce((a,b)=>a+Number(b),0);$("metrics-cards").innerHTML=[
     ["Objets présents",data.objects||0],["FPS inférence",Number(data.fps||0).toFixed(1)],["Traversées cumulées",data.total_crossed||0],["Temps moyen",`${Number(data.average_traversal_s||0).toFixed(1)} s`]
   ].map(([label,value])=>`<div class="metric-card"><small>${label}</small><b>${value}</b></div>`).join("");
@@ -94,15 +117,28 @@
     const palette={car:"#72f000",truck:"#ffb547",motorcycle:"#23c7d9",person:"#ffd83d",bus:"#bd68ff",voiture:"#72f000",camion:"#ffb547",moto:"#23c7d9",personne:"#ffd83d"};
     const classBars=counts=>{const entries=Object.entries(counts||{}).filter(([,value])=>Number(value)>0);if(!entries.length)return `<small class="muted">Aucun objet présent</small>`;const max=Math.max(1,...entries.map(([,value])=>Number(value)));return `<div class="live-class-bars">${entries.map(([name,value])=>`<div class="live-class-row"><span>${esc(displayClass(name))} <b>${Number(value)}</b></span><i><em style="width:${Math.max(6,100*Number(value)/max)}%;background:${palette[name]||"#a9b7ad"}"></em></i></div>`).join("")}</div>`};
     $("live-zone-overview").innerHTML=zoneEntries.length?zoneEntries.map(zone=>{const present=Number(zone.present||0),capacity=Math.max(1,Number(zone.capacity||1)),ratio=Math.min(100,100*present/capacity),dwell=Number(zone.max_dwell_s||0),delay=Number(zone.stationary_threshold_s||0);return `<article class="live-metric-card"><header><b>${esc(zone.name)}</b><span>${present} / ${capacity} · ${esc([zone.named?"ZN":"",zone.forbidden?"ZT":""].filter(Boolean).join(" + ")||"Zone")}</span></header><div class="live-capacity"><i><em style="width:${ratio}%;background:${ratio>=100?"var(--red)":ratio>=75?"var(--yellow)":"var(--green)"}"></em></i></div><small>Occupation ${ratio.toFixed(0)}% · séjour max ${dwell.toFixed(1)} s / seuil ${delay.toFixed(1)} s${zone.forbidden?` · alertes ${Number(zone.forbidden_alerts||0)}`:""}</small>${classBars(zone.classes)}</article>`}).join(""):`<span class="muted">Aucune zone configurée</span>`;
-    const directionSummary=(label,total,counts)=>{const count=Number(total??countTotal(counts));return `<div class="live-direction"><span>${label} <b>${count}</b></span>${count?classBars(counts):`<small class="muted">Aucun passage</small>`}</div>`};
-    $("live-line-overview").innerHTML=lineEntries.length?lineEntries.map(([name,line])=>`<article class="live-metric-card"><header><b>${esc(name)}</b><span>Total ${Number(line.in_total||0)+Number(line.out_total||0)}</span></header>${directionSummary("IN",line.in_total,line.in)}${directionSummary("OUT",line.out_total,line.out)}</article>`).join(""):`<span class="muted">Aucune ligne configurée</span>`;
-    const monitoringRows=[...zoneEntries.map(zone=>({label:zone.name,kind:"ZONE",value:Math.min(100,100*Number(zone.present||0)/Math.max(1,Number(zone.capacity||1))),detail:`${Number(zone.present||0)} / ${Number(zone.capacity||1)} · ${Number(zone.forbidden_alerts||0)} alertes`,color:Number(zone.present||0)>=Number(zone.capacity||1)?"var(--red)":"var(--green)"})),...lineEntries.flatMap(([name,line])=>[{label:`${name} · IN`,kind:"LIGNE",value:Number(line.in_total||0),detail:countText(line.in),color:"var(--green)"},{label:`${name} · OUT`,kind:"LIGNE",value:Number(line.out_total||0),detail:countText(line.out),color:"var(--violet)"}])];
+    $("metrics-zone-charts").innerHTML = $("live-zone-overview").innerHTML;
+    renderLiveLines(data.lines);
+    const monitoringRows=zoneEntries.map(zone=>({label:zone.name,kind:"ZONE",value:Math.min(100,100*Number(zone.present||0)/Math.max(1,Number(zone.capacity||1))),detail:`${Number(zone.present||0)} / ${Number(zone.capacity||1)} · ${Number(zone.forbidden_alerts||0)} alertes`,color:Number(zone.present||0)>=Number(zone.capacity||1)?"var(--red)":"var(--green)"}));
     const chartMax=Math.max(1,...monitoringRows.map(row=>row.kind==="ZONE"?100:row.value));
-    $("live-monitor-chart").innerHTML=monitoringRows.length?monitoringRows.map(row=>`<div class="monitor-row"><div class="monitor-row-head"><span>${esc(row.label)} <small>${row.kind}</small></span><b>${row.kind==="ZONE"?`${row.value.toFixed(0)}%`:row.value}</b></div><i><em style="width:${Math.max(row.value>0?3:0,100*row.value/chartMax)}%;background:${row.color}"></em></i><small>${esc(row.detail||"Aucun passage")}</small></div>`).join(""):`<span class="muted">Aucune zone ni ligne à représenter.</span>`;
+    $("live-monitor-chart").innerHTML=monitoringRows.length?monitoringRows.map(row=>`<div class="monitor-row"><div class="monitor-row-head"><span>${esc(row.label)} <small>${row.kind}</small></span><b>${row.kind==="ZONE"?`${row.value.toFixed(0)}%`:row.value}</b></div><i><em style="width:${Math.max(row.value>0?3:0,100*row.value/chartMax)}%;background:${row.color}"></em></i><small>${esc(row.detail||"Aucun passage")}</small></div>`).join(""):`<span class="muted">Aucune zone à représenter.</span>`;
     $("line-metrics").innerHTML=table(["Ligne","Total IN","IN par classe","Total OUT","OUT par classe","Alerte sens inverse"],lineEntries.map(([name,m])=>[esc(name),String(m.in_total??countTotal(m.in)),countText(m.in),String(m.out_total??countTotal(m.out)),countText(m.out),m.wrong_way_enabled?"Activée":"Non"]));
     $("zone-metrics").innerHTML=table(["Zone","Présents / seuil","Occupation","Délai max","Fonctions"],zoneEntries.map(zone=>[esc(zone.name),`${zone.present||0} / ${zone.capacity||"—"}`,`${(100*Number(zone.occupancy_ratio||0)).toFixed(1)} %`,`${Number(zone.max_dwell_s||0).toFixed(1)} s`,[zone.named?"ZN":"",zone.forbidden?"ZT":""].filter(Boolean).join(" + ")||"—"]));
     $("traversal-summary").textContent=localStorage.getItem("tricolor-language")==="en"?`${data.total_crossed||0} crossings · average ${Number(data.average_traversal_s||0).toFixed(1)} s · ${totals} visible class detections`:`${data.total_crossed||0} traversées · moyenne ${Number(data.average_traversal_s||0).toFixed(1)} s · ${totals} détections de classe visibles`;
-    const routes=Object.entries(data.routes||{});$("route-grid").innerHTML=routes.map(([path,count])=>`<div class="route-cell">${esc(path)}<b>${count}</b></div>`).join("");}
+    renderIntersectionRoutes(data);
+  }
+  const intersectionClass = $("intersection-class");
+  for (const [key, label] of classes) intersectionClass.add(new Option(label, key));
+  intersectionClass.onchange = () => renderIntersectionRoutes(state.live);
+  function renderIntersectionRoutes(data) {
+    const colors = {N:"#E6194B", S:"#3CB44B", E:"#FFE119", O:"#3C76D1"};
+    const selected = intersectionClass.value;
+    $("route-grid").innerHTML = Object.entries(data?.routes || {}).map(([path, total]) => {
+      const [origin, destination] = path.split(">");
+      const count = selected ? data.route_classes?.[path]?.[selected] || 0 : total;
+      return `<div class="route-cell" style="border-left:3px solid ${colors[origin] || "currentColor"}">${esc(origin)} IN → ${esc(destination)} OUT<b>${Number(count)}</b></div>`;
+    }).join("");
+  }
   const classNamesEnglish={car:"Car",voiture:"Car",truck:"Truck",camion:"Truck",motorcycle:"Motorcycle",motorbike:"Motorcycle",moto:"Motorcycle",person:"Person",personne:"Person",bus:"Bus"};
   function displayClass(name){return localStorage.getItem("tricolor-language")==="en"?(classNamesEnglish[String(name).toLowerCase()]||name):name}
   function countText(counts){const text=Object.entries(counts||{}).filter(([,n])=>n).map(([name,n])=>`${esc(displayClass(name))} ${n}`).join(" · ");return text||(localStorage.getItem("tricolor-language")==="en"?"none":"aucun")}
@@ -133,15 +169,24 @@
     list.querySelectorAll(".zone-row").forEach(row=>row.onclick=()=>selectElement(row.dataset.kind,row.dataset.name));
   }
   async function loadEditor(){if(!state.live?.source){await refreshState()}try{state.profile=await request("/api/zones");profileElements();drawEditor();if(!state.profile.size?.[0]&&state.live?.frame_size)state.profile.size=state.live.frame_size;applyLanguage()}catch(e){toast(e.message,true)}}
-  function setDrawingFields(){const type=$("draw-type").value;$("zone-fields").hidden=type!=="custom";$("line-fields").hidden=type!=="line";$("approach-fields").hidden=type!=="approach";const custom=Object.keys(state.profile?.custom_zones||{}),lines=Object.keys(state.profile?.count_lines||{});if(type==="custom"&&!state.selected)$("zone-name").value=nextName("Z",custom.concat(lines));if(type==="line"&&!state.selected)$("line-name").value=nextName("L",lines.concat(custom));}
+  function setDrawingFields(){const type=$("draw-type").value;$("zone-fields").hidden=type==="line";$("zone-name-field").hidden=type!=="custom";$("line-fields").hidden=type!=="line";$("approach-fields").hidden=type!=="approach";const custom=Object.keys(state.profile?.custom_zones||{}),lines=Object.keys(state.profile?.count_lines||{});if(type==="custom"&&!state.selected)$("zone-name").value=nextName("Z",custom.concat(lines));if(type==="line"&&!state.selected)$("line-name").value=nextName("L",lines.concat(custom));}
   function nextName(prefix,existing){const lower=new Set(existing.map(x=>x.toLowerCase()));let i=1;while(lower.has(`${prefix}${i}`.toLowerCase()))i++;return `${prefix}${i}`}
+  function approachName(){return `Voie ${$("approach-direction").value} · ${$("approach-role").value}`}
+  function loadZoneRules(name){
+    const profile=state.profile||{};
+    $("zone-named").checked=(profile.named_zones||[]).includes(name);$("zone-forbidden").checked=(profile.forbidden_zones||[]).includes(name);$("zone-capacity").value=profile.zone_vehicle_thresholds?.[name]??20;$("zone-stop-delay").value=profile.stationary_thresholds?.[name]??6;$("zone-forbidden-delay").value=profile.forbidden_thresholds?.[name]??6;countClassChecks("named-classes","named-class",profile.custom_zone_classes?.[name]||["car","motorcycle"]);countClassChecks("forbidden-classes","forbidden-class",profile.forbidden_zone_classes?.[name]||[],true);
+  }
+  for(const id of ["approach-direction","approach-role"]){
+    $(id).onchange=()=>{state.selected=null;loadZoneRules(approachName());drawEditor()};
+  }
   function selectElement(kind,name){state.selected={kind,name};state.draft=[];state.drawing=false;const profile=state.profile;
-    if(kind==="zone"){const pts=profile.custom_zones[name];$("draw-type").value="custom";$("zone-name").value=name;$("zone-named").checked=(profile.named_zones||[]).includes(name);$("zone-forbidden").checked=(profile.forbidden_zones||[]).includes(name);$("zone-capacity").value=profile.zone_vehicle_thresholds?.[name]??20;$("zone-stop-delay").value=profile.stationary_thresholds?.[name]??6;$("zone-forbidden-delay").value=profile.forbidden_thresholds?.[name]??6;countClassChecks("named-classes","named-class",profile.custom_zone_classes?.[name]||["car","motorcycle"]);countClassChecks("forbidden-classes","forbidden-class",profile.forbidden_zone_classes?.[name]||[],true)}
+    if(kind==="zone"){$("draw-type").value="custom";$("zone-name").value=name}
+    if(kind==="zone"||kind==="approach")loadZoneRules(name);
     if(kind==="line"){$("draw-type").value="line";$("line-name").value=name;$("line-direction").value=profile.count_line_directions?.[name]||"in";$("line-wrong-way").checked=(profile.wrong_way_lines||[]).includes(name)}
     if(kind==="approach"){const [_,direction,role]=name.match(/^Voie ([NSEO]) · (in|out)$/)||[];if(direction){$("draw-type").value="approach";$("approach-direction").value=direction;$("approach-role").value=role}}
     setDrawingFields();profileElements();drawEditor();}
-  $("draw-type").onchange=()=>{state.selected=null;state.draft=[];setDrawingFields();drawEditor()};
-  ["zone-named","zone-forbidden"].forEach(id=>$(id).onchange=()=>{if($("zone-named").checked||$("zone-forbidden").checked)return;toast("Sélectionnez au moins une fonction pour une zone.",true)});
+  $("draw-type").onchange=()=>{state.selected=null;state.draft=[];setDrawingFields();if($("draw-type").value==="approach")loadZoneRules(approachName());drawEditor()};
+  ["zone-named","zone-forbidden"].forEach(id=>$(id).onchange=()=>{if($("draw-type").value==="approach"||$("zone-named").checked||$("zone-forbidden").checked)return;toast("Sélectionnez au moins une fonction pour une zone.",true)});
   $("editor-canvas").addEventListener("pointermove",event=>{if(!state.drawing&&!state.calibration)return;state.cursor=imagePointFromEvent(event);drawEditor()});$("editor-canvas").addEventListener("pointerleave",()=>{state.cursor=null;drawEditor()});
   $("editor-canvas").addEventListener("contextmenu",event=>{if(state.drawing||state.calibration){event.preventDefault();undoDrawingPoint()}});
   $("editor-canvas").addEventListener("pointerdown",event=>{if(!state.drawing&&!state.calibration)return;if(event.button!==0)return;const point=imagePointFromEvent(event);if(!point)return;state.draft.push(point);state.cursor=null;drawEditor();if($("draw-type").value==="line"&&state.draft.length===2)finishDrawing()});
@@ -153,17 +198,24 @@
   $("finish-drawing").onclick=()=>finishDrawing();$("cancel-drawing").onclick=()=>{state.draft=[];state.cursor=null;state.drawing=false;state.calibration=false;drawEditor()};
   function profileFilename(){const selected=$("zone-profile-select").value;if(selected&&selected!=="Sans zones")return selected;let base=state.live?.source_name||"camera";base=base.replace(/\.[^.]+$/g,"").normalize("NFKD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-zA-Z0-9_-]+/g,"_").replace(/^_+|_+$/g,"")||"camera";return `${base}_map.json`}
   async function saveDrawingProfile(profile,filename=profileFilename()){const result=await request("/api/zones",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({filename,profile})});await refreshState();$("zone-profile-select").value=result.filename;$("profile-select").value=result.filename;await command("load_profile",{profile:result.filename});state.profile=await request("/api/zones");return result}
+  function writeZoneRules(profile,name){
+    profile.named_zones=(profile.named_zones||[]).filter(item=>item!==name);profile.forbidden_zones=(profile.forbidden_zones||[]).filter(item=>item!==name);if($("zone-named").checked)profile.named_zones.push(name);if($("zone-forbidden").checked)profile.forbidden_zones.push(name);
+      const selectedChecks=(prefix)=>classes.filter(([key])=>$(`${prefix}-${key}`)?.checked).map(([key])=>key);profile.custom_zone_classes=profile.custom_zone_classes||{};profile.forbidden_zone_classes=profile.forbidden_zone_classes||{};profile.stationary_thresholds=profile.stationary_thresholds||{};profile.zone_vehicle_thresholds=profile.zone_vehicle_thresholds||{};profile.forbidden_thresholds=profile.forbidden_thresholds||{};profile.custom_zone_classes[name]=selectedChecks("named-class");profile.forbidden_zone_classes[name]=selectedChecks("forbidden-class");if($("zone-named").checked){profile.stationary_thresholds[name]=Number($("zone-stop-delay").value);profile.zone_vehicle_thresholds[name]=Number($("zone-capacity").value)}else{delete profile.stationary_thresholds[name];delete profile.zone_vehicle_thresholds[name]}if($("zone-forbidden").checked)profile.forbidden_thresholds[name]=Number($("zone-forbidden-delay").value);else delete profile.forbidden_thresholds[name];
+  }
   async function finishDrawing(){const previousSelection=state.selected;const type=$("draw-type").value;if(state.calibration){if(state.draft.length!==4)return toast("Le calibrage demande quatre points.",true);const profile=state.profile||await request("/api/zones");profile.speed_calibration={source_points:state.draft,width_m:Number($("calibration-width").value),length_m:Number($("calibration-length").value)};state.profile=profile;state.calibration=false;state.draft=[];try{await saveDrawingProfile(profile);toast("Calibrage de vitesse sauvegardé.")}catch(e){toast(e.message,true)}return}
     if(!state.drawing){toast("Cliquez d’abord sur Démarrer le dessin.",true);return}const points=state.draft;if(type==="line"&&points.length!==2)return toast("Une ligne doit avoir exactement deux points.",true);if(type!=="line"&&points.length<3)return toast("Une zone doit avoir au moins trois points.",true);
-    const profile=state.profile||await request("/api/zones");if(type==="custom"){const name=$("zone-name").value.trim();if(!name)return toast("Donnez un nom à la zone.",true);if(!$("zone-named").checked&&!$("zone-forbidden").checked)return toast("Choisissez Zone nommée, Zone interdite, ou les deux.",true);profile.custom_zones=profile.custom_zones||{};profile.custom_zones[name]=points;profile.named_zones=(profile.named_zones||[]).filter(item=>item!==name);profile.forbidden_zones=(profile.forbidden_zones||[]).filter(item=>item!==name);if($("zone-named").checked)profile.named_zones.push(name);if($("zone-forbidden").checked)profile.forbidden_zones.push(name);
-      const selectedChecks=(prefix)=>classes.filter(([key])=>$(`${prefix}-${key}`)?.checked).map(([key])=>key);profile.custom_zone_classes=profile.custom_zone_classes||{};profile.forbidden_zone_classes=profile.forbidden_zone_classes||{};profile.stationary_thresholds=profile.stationary_thresholds||{};profile.zone_vehicle_thresholds=profile.zone_vehicle_thresholds||{};profile.forbidden_thresholds=profile.forbidden_thresholds||{};profile.custom_zone_classes[name]=selectedChecks("named-class");profile.forbidden_zone_classes[name]=selectedChecks("forbidden-class");if($("zone-named").checked){profile.stationary_thresholds[name]=Number($("zone-stop-delay").value);profile.zone_vehicle_thresholds[name]=Number($("zone-capacity").value)}else{delete profile.stationary_thresholds[name];delete profile.zone_vehicle_thresholds[name]}if($("zone-forbidden").checked)profile.forbidden_thresholds[name]=Number($("zone-forbidden-delay").value);else delete profile.forbidden_thresholds[name];state.selected={kind:"zone",name};
+    const profile=state.profile||await request("/api/zones");if(type==="custom"){const name=$("zone-name").value.trim();if(!name)return toast("Donnez un nom à la zone.",true);if(!$("zone-named").checked&&!$("zone-forbidden").checked)return toast("Choisissez Zone nommée, Zone interdite, ou les deux.",true);profile.custom_zones=profile.custom_zones||{};profile.custom_zones[name]=points;writeZoneRules(profile,name);state.selected={kind:"zone",name};
     }else if(type==="line"){const name=$("line-name").value.trim();if(!name)return toast("Donnez un nom à la ligne.",true);profile.count_lines=profile.count_lines||{};profile.count_lines[name]=points;profile.count_line_directions=profile.count_line_directions||{};profile.count_line_directions[name]=$("line-direction").value;profile.wrong_way_lines=(profile.wrong_way_lines||[]).filter(item=>item!==name);if($("line-wrong-way").checked)profile.wrong_way_lines.push(name);state.selected={kind:"line",name};
-    }else{const direction=$("approach-direction").value,role=$("approach-role").value;profile.zones=profile.zones||{};profile.zones[direction]=profile.zones[direction]||{in:[],out:[]};profile.zones[direction][role]=points;state.selected={kind:"approach",name:`Voie ${direction} · ${role}`}}
+    }else{const direction=$("approach-direction").value,role=$("approach-role").value;profile.zones=profile.zones||{};profile.zones[direction]=profile.zones[direction]||{in:[],out:[]};profile.zones[direction][role]=points;const name=approachName();writeZoneRules(profile,name);state.selected={kind:"approach",name}}
     profile.size=profile.size||state.live?.frame_size||[$("editor-frame").naturalWidth,$("editor-frame").naturalHeight];state.profile=profile;state.draft=[];state.cursor=null;try{const result=await saveDrawingProfile(profile);toast(`${result.filename} mis à jour · fonctions actives.`);if(!previousSelection&&type==="custom")$("zone-name").value=nextName("Z",Object.keys(state.profile.custom_zones||{}));if(!previousSelection&&type==="line")$("line-name").value=nextName("L",Object.keys(state.profile.count_lines||{}));state.drawing=!previousSelection&&type!=="approach";if(state.drawing)state.selected=null;profileElements();drawEditor()}catch(error){toast(error.message,true)}}
-  $("delete-selected").onclick=async()=>{if(!state.selected)return toast("Sélectionnez un élément à supprimer.",true);const profile=state.profile,selected=state.selected;if(selected.kind==="zone"){delete profile.custom_zones[selected.name];for(const key of ["custom_zone_classes","forbidden_zone_classes","stationary_thresholds","zone_vehicle_thresholds","forbidden_thresholds"])delete profile[key]?.[selected.name];profile.named_zones=(profile.named_zones||[]).filter(x=>x!==selected.name);profile.forbidden_zones=(profile.forbidden_zones||[]).filter(x=>x!==selected.name)}else if(selected.kind==="line"){delete profile.count_lines[selected.name];delete profile.count_line_directions?.[selected.name];profile.wrong_way_lines=(profile.wrong_way_lines||[]).filter(x=>x!==selected.name)}else{const match=selected.name.match(/^Voie ([NSEO]) · (in|out)$/);if(match)profile.zones[match[1]][match[2]]=[]}state.selected=null;try{await request("/api/zones",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({filename:$("zone-profile-select").value||"zones_web.json",profile})});toast("Élément supprimé et profil mis à jour.");profileElements();drawEditor();await refreshState()}catch(e){toast(e.message,true)}};
+  $("delete-selected").onclick=async()=>{if(!state.selected)return toast("Sélectionnez un élément à supprimer.",true);const profile=state.profile,selected=state.selected;if(selected.kind==="zone"){delete profile.custom_zones[selected.name];for(const key of ["custom_zone_classes","forbidden_zone_classes","stationary_thresholds","zone_vehicle_thresholds","forbidden_thresholds"])delete profile[key]?.[selected.name];profile.named_zones=(profile.named_zones||[]).filter(x=>x!==selected.name);profile.forbidden_zones=(profile.forbidden_zones||[]).filter(x=>x!==selected.name)}else if(selected.kind==="line"){delete profile.count_lines[selected.name];delete profile.count_line_directions?.[selected.name];profile.wrong_way_lines=(profile.wrong_way_lines||[]).filter(x=>x!==selected.name)}else{const match=selected.name.match(/^Voie ([NSEO]) · (in|out)$/);if(match){
+      profile.zones[match[1]][match[2]]=[];
+      for(const key of ["custom_zone_classes","forbidden_zone_classes","stationary_thresholds","zone_vehicle_thresholds","forbidden_thresholds"])delete profile[key]?.[selected.name];
+      for(const key of ["named_zones","forbidden_zones"])profile[key]=(profile[key]||[]).filter(name=>name!==selected.name);
+    }}state.selected=null;try{await request("/api/zones",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({filename:$("zone-profile-select").value||"zones_web.json",profile})});toast("Élément supprimé et profil mis à jour.");profileElements();drawEditor();await refreshState()}catch(e){toast(e.message,true)}};
   $("save-zones").onclick=async()=>{if(!state.profile)return toast("Aucun profil actif.",true);const filename=prompt("Nom du profil de zones",profileFilename());if(filename===null)return;try{const result=await saveDrawingProfile(state.profile,filename.toLowerCase().endsWith(".json")?filename:`${filename}.json`);toast(`Profil sauvegardé et activé : ${result.filename}`);profileElements();drawEditor()}catch(e){toast(e.message,true)}};
   $("load-zones").onclick=async()=>{const name=$("zone-profile-select").value;if(!name)return toast("Sélectionnez un profil JSON.",true);try{await command("load_profile",{profile:name});await loadEditor()}catch{}};
-  $("apply-zone-settings").onclick=async()=>{if(state.selected?.kind!=="zone")return toast("Sélectionnez une zone personnalisée.",true);const selectedChecks=prefix=>classes.filter(([key])=>$(`${prefix}-${key}`)?.checked).map(([key])=>key);try{await command("zone_settings",{name:state.selected.name,filename:$('zone-profile-select').value,named:$('zone-named').checked,forbidden:$('zone-forbidden').checked,capacity:Number($('zone-capacity').value),stationary_threshold:Number($('zone-stop-delay').value),forbidden_threshold:Number($('zone-forbidden-delay').value),named_classes:selectedChecks('named-class'),forbidden_classes:selectedChecks('forbidden-class')});state.profile=await request('/api/zones');profileElements();drawEditor();toast('Fonctions et seuils de la zone enregistrés.')}catch{}};
+  $("apply-zone-settings").onclick=async()=>{if(!["zone","approach"].includes(state.selected?.kind))return toast("Sélectionnez une zone ou une voie.",true);const selectedChecks=prefix=>classes.filter(([key])=>$(`${prefix}-${key}`)?.checked).map(([key])=>key);try{await command("zone_settings",{name:state.selected.name,filename:$('zone-profile-select').value,named:$('zone-named').checked,forbidden:$('zone-forbidden').checked,capacity:Number($('zone-capacity').value),stationary_threshold:Number($('zone-stop-delay').value),forbidden_threshold:Number($('zone-forbidden-delay').value),named_classes:selectedChecks('named-class'),forbidden_classes:selectedChecks('forbidden-class')});state.profile=await request('/api/zones');profileElements();drawEditor();toast('Fonctions et seuils de la zone enregistrés.')}catch{}};
   $("new-profile").onclick=()=>{state.profile={size:state.live?.frame_size||[0,0],zones:{N:{in:[],out:[]},S:{in:[],out:[]},E:{in:[],out:[]},O:{in:[],out:[]}},custom_zones:{},named_zones:[],custom_zone_classes:{},forbidden_zone_classes:{},forbidden_zones:[],stationary_thresholds:{},zone_vehicle_thresholds:{},forbidden_thresholds:{},count_lines:{},count_line_directions:{},wrong_way_lines:[],speed_calibration:null};state.selected=null;profileElements();drawEditor();toast("Profil vide créé. Dessinez puis sauvegardez.")};
 
   async function upload(kind,file){if(!file)return;const form=new FormData();form.append("file",file);try{const uploaded=await request(`/api/upload/${kind}`,{method:"POST",body:form});await refreshState();await loadAssets();if(kind==="video"){$("source-select").value=uploaded.filename;$("profile-select").value="Sans zones";$("zone-profile-select").value="Sans zones";await command("load_source",{source:uploaded.filename,profile:"Sans zones"});showView("live")}if(kind==="profile"){$("profile-select").value=uploaded.filename;$("zone-profile-select").value=uploaded.filename;await command("load_profile",{profile:uploaded.filename});await loadEditor()}toast(`${file.name} importé.`)}catch(e){toast(e.message,true)}}
@@ -198,30 +250,100 @@
 
   const reportDialog=$("report-dialog");$("report-close").onclick=()=>reportDialog.close();
   const reportBar=(label,value,max,color)=>{const n=Math.max(0,Number(value)||0),width=max?Math.max(n?2:0,Math.min(100,n/max*100)):0;return `<div class="report-bar-row"><span>${esc(label)}</span><i><em style="width:${width}%;background:${color}"></em></i><b>${n}</b></div>`};
-  function renderLineAnalytics(report) {
+  let analyticsPending = false;
+  let analyticsSignature = "";
+  async function refreshLineAnalytics() {
+    if (location.hash !== "#metrics" || analyticsPending) return;
+    analyticsPending = true;
+    const target = $("metrics-analytics");
+    try {
+      const data = await request("/api/line-analytics");
+      const signature = JSON.stringify([data.source, data.started_at, Math.floor(data.duration_seconds || 0), data.lines, data.line_passages?.length]);
+      if (signature === analyticsSignature || target.contains(document.activeElement)) return;
+      analyticsSignature = signature;
+      const filters = Object.fromEntries([...target.querySelectorAll("select,input")].map(node => [node.name, node.type === "checkbox" ? node.checked : node.value]));
+      const historyOpen = target.querySelector("details")?.open;
+      target.replaceChildren();
+      renderLineAnalytics(data, target, filters);
+      if (historyOpen && target.querySelector("details")) target.querySelector("details").open = true;
+      if (!target.firstChild) target.textContent = "Aucune ligne de comptage sur la source active.";
+    } catch (error) {
+      if (!target.firstChild) target.textContent = error.message;
+    } finally {
+      analyticsPending = false;
+    }
+  }
+  setInterval(refreshLineAnalytics, 2500);
+
+  function renderLineAnalytics(report, target = $("report-content"), filters = {}) {
     const lines = Object.entries(report.lines || {});
     if (!lines.length) return;
     const panel = document.createElement("section");
     panel.className = "panel";
-    panel.innerHTML = `<h3>Analyse des lignes</h3>
-      <div class="grid2"><label class="field-label">Ligne<select data-line></select></label>
-      <label class="field-label">Intervalle<select data-interval>
+    panel.innerHTML = `<h3>Passages par ligne et classe</h3>
+      <div class="grid2"><label class="field-label">Ligne<select name="line" data-line></select></label>
+      <label class="field-label">Intervalle<select name="interval" data-interval>
       <option value="60">1 min</option><option value="300" selected>5 min</option>
       <option value="900">15 min</option><option value="3600">1 h</option></select></label></div>
-      <div data-results></div><button class="button secondary" data-export>Exporter les passages (CSV)</button>`;
-    $("report-content").prepend(panel);
+      <div class="grid2"><label class="field-label">Début (secondes)<input name="from" type="number" min="0" step="any" placeholder="0"></label>
+      <label class="field-label">Fin (secondes)<input name="to" type="number" min="0" step="any" placeholder="Fin de la session"></label></div>
+      <div class="grid2">
+      <label class="field-label">Classe<select name="class"><option value="">Toutes</option></select></label>
+      <label class="field-label">Sens<select name="direction"><option value="">IN et OUT</option><option value="in">IN</option><option value="out">OUT</option></select></label>
+      <label class="check"><input type="checkbox" name="wrong"> Contresens uniquement</label></div>
+      <div data-results></div><section data-routes-section hidden>
+      <h4>Flux de traversée entre lignes</h4>
+      <label class="field-label">Classe des trajets<select name="routeClass"><option value="">Toutes les classes</option></select></label>
+      <div data-line-routes></div></section><button class="button secondary" data-export>Exporter les passages (CSV)</button>`;
+    target.prepend(panel);
     const selector = panel.querySelector("[data-line]");
     for (const [name] of lines) selector.add(new Option(name, name));
     const interval = panel.querySelector("[data-interval]");
     const results = panel.querySelector("[data-results]");
     const download = panel.querySelector("[data-export]");
     const history = Array.isArray(report.line_passages) ? report.line_passages : null;
-    const duration = Number(report.duration_seconds) || 0;
+    const sessionDuration = Number(report.duration_seconds) || 0;
+    const fromInput = panel.querySelector('[name="from"]');
+    const toInput = panel.querySelector('[name="to"]');
+    const classFilter = panel.querySelector('[name="class"]');
+    const routeClass = panel.querySelector('[name="routeClass"]');
+    panel.querySelector("[data-routes-section]").hidden = !history;
+    const directionFilter = panel.querySelector('[name="direction"]');
+    const wrongFilter = panel.querySelector('[name="wrong"]');
+    for (const name of [...new Set((history || []).map(event => event.vehicle_class))].sort()) {
+      classFilter.add(new Option(displayClass(name), name));
+      routeClass.add(new Option(displayClass(name), name));
+    }
+    classFilter.disabled = directionFilter.disabled = wrongFilter.disabled = !history;
+    wrongFilter.checked = Boolean(filters.wrong);
+    for (const node of [selector, interval, fromInput, toInput, classFilter, routeClass, directionFilter]) {
+      if (filters[node.name] && (node.tagName !== "SELECT" || [...node.options].some(option => option.value === filters[node.name]))) node.value = filters[node.name];
+    }
+    fromInput.disabled = toInput.disabled = !history;
     const elapsed = seconds => [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, Math.floor(seconds) % 60]
       .map(value => String(value).padStart(2, "0")).join(":");
     let passages = [];
     function update() {
-      const line = report.lines[selector.value];
+      const line = {...report.lines[selector.value]};
+      const from = Math.min(sessionDuration, Math.max(0, fromInput.valueAsNumber || 0));
+      const to = toInput.value === "" ? sessionDuration : Math.min(sessionDuration, Math.max(from, toInput.valueAsNumber || 0));
+      const duration = to - from;
+      const inPeriod = event => event.elapsed_seconds >= from &&
+        (event.elapsed_seconds < to || (toInput.value === "" && event.elapsed_seconds === to));
+      const classMatches = event => !classFilter.value || event.vehicle_class === classFilter.value;
+      passages = history?.filter(event => event.line === selector.value && inPeriod(event) && classMatches(event)
+        && (!directionFilter.value || event.direction === directionFilter.value)
+        && (!wrongFilter.checked || event.wrong_way)) || [];
+      if (history && (fromInput.value !== "" || toInput.value !== "" || classFilter.value || directionFilter.value || wrongFilter.checked)) {
+        line.in_total = line.out_total = 0;
+        line.in_by_class = Object.create(null);
+        line.out_by_class = Object.create(null);
+        for (const event of passages) {
+          line[event.direction + "_total"]++;
+          const counts = line[event.direction + "_by_class"];
+          counts[event.vehicle_class] = (counts[event.vehicle_class] || 0) + 1;
+        }
+      }
       const incoming = Number(line.in_total) || 0;
       const outgoing = Number(line.out_total) || 0;
       const total = incoming + outgoing;
@@ -229,7 +351,7 @@
       const classNames = new Set([...Object.keys(line.in_by_class || {}), ...Object.keys(line.out_by_class || {})]);
       const classRows = [...classNames].map(name => {
         const a = Number(line.in_by_class?.[name] || 0), b = Number(line.out_by_class?.[name] || 0);
-        return `<tr><td>${esc(name)}</td><td>${a}</td><td>${b}</td><td>${total ? ((a+b)*100/total).toFixed(1) : "—"} %</td></tr>`;
+        return `<tr><td>${esc(displayClass(name))}</td><td>${reportBar("IN",a,Math.max(1,incoming,outgoing),"#57a9ff")}</td><td>${reportBar("OUT",b,Math.max(1,incoming,outgoing),"#b279ff")}</td><td>${total ? ((a+b)*100/total).toFixed(1) : "—"} %</td></tr>`;
       }).join("");
       results.innerHTML = `<div class="report-stats">${stats.map(([label,value]) =>
         `<article><small>${label}</small><b>${value.toLocaleString("fr-FR")}</b></article>`).join("")}</div>
@@ -239,14 +361,36 @@
         ${classRows ? `<table class="line-report-table"><thead><tr><th>Classe</th><th>IN</th><th>OUT</th><th>Part</th></tr></thead><tbody>${classRows}</tbody></table>` : ""}`;
       download.disabled = !history;
       if (!history) {
-        results.insertAdjacentHTML("beforeend", "<p>Historique des passages indisponible pour cet ancien rapport.</p>");
+        results.insertAdjacentHTML("beforeend", "<p>Historique horodaté indisponible pour cette analyse.</p>");
         return;
       }
-      passages = history.filter(event => event.line === selector.value);
+      const lastByTrack = new Map();
+      const routes = new Map();
+      const journeys = [];
+      for (const event of history) {
+        if (!Number.isInteger(event.track_id) || event.track_id < 0) continue;
+        const previous = lastByTrack.get(event.track_id);
+        if (previous && previous.line !== event.line && previous.elapsed_seconds < event.elapsed_seconds
+            && previous.line === selector.value && previous.direction === "in"
+            && inPeriod(previous) && inPeriod(event) && (!routeClass.value || event.vehicle_class === routeClass.value)) {
+          const label = `${previous.line} IN → ${event.line} ${event.direction.toUpperCase()}`;
+          routes.set(label, (routes.get(label) || 0) + 1);
+          journeys.push([label, previous, event]);
+        }
+        lastByTrack.set(event.track_id, event);
+      }
+      const ranked = [...routes].sort((a,b) => b[1]-a[1]);
+      panel.querySelector("[data-line-routes]").innerHTML = `<p>Depuis l’entrée sur ${esc(selector.value)} vers la prochaine ligne observée. Filtres appliqués ici : période et classe.</p>
+        ${ranked.length ? ranked.map(([label,count]) => reportBar(label,count,ranked[0][1],"#57a9ff")).join("")
+          : "<p>Aucun trajet identifiable sur cette période.</p>"}
+        ${journeys.length ? `<details><summary>Derniers trajets horodatés</summary><div class="table-wrap">${table(
+          ["Trajet","Classe","Entrée vidéo","Passage suivant","Suivi"],
+          journeys.slice(-100).reverse().map(([label,a,b]) => [esc(label),esc(displayClass(b.vehicle_class)),
+            elapsed(a.elapsed_seconds),elapsed(b.elapsed_seconds),String(b.track_id)]))}</div></details>` : ""}`;
       const step = Number(interval.value);
       const bins = Array.from({length: Math.ceil(duration / step)}, () => ({in: 0, out: 0}));
       for (const event of passages) {
-        const bucket = bins[Math.floor(event.elapsed_seconds / step)];
+        const bucket = bins[Math.floor((event.elapsed_seconds - from) / step)];
         if (bucket) bucket[event.direction]++;
       }
       const scale = bins.reduce((max, bin) => Math.max(max, bin.in, bin.out), 1);
@@ -256,25 +400,27 @@
       results.insertAdjacentHTML("beforeend", `<h4>Flux par intervalle · temps dans la vidéo</h4>
         <p><span class="line-in">●</span> Entrées · <span class="line-out">●</span> Sorties</p>
         <div class="line-report-plot">${bins.map((bin,index) => {
-          const time = elapsed(index*step);
+          const time = elapsed(from+index*step);
           return `<div class="line-report-bin" title="${time} · IN ${bin.in} · OUT ${bin.out}">
             <div class="line-report-bars"><i style="height:${bin.in*100/scale}%"></i><i style="height:${bin.out*100/scale}%"></i></div><small>${time}</small></div>`;
         }).join("")}</div>
-        <p>${peak >= 0 && passages.length ? `Période de pointe ${elapsed(peak*step)}–${elapsed(Math.min(duration,(peak+1)*step))} · ${bins[peak].in+bins[peak].out} passages` : "Aucun passage sur la période."}</p>
+        <p>${peak >= 0 && passages.length ? `Période de pointe ${elapsed(from+peak*step)}–${elapsed(Math.min(to,from+(peak+1)*step))} · ${bins[peak].in+bins[peak].out} passages` : "Aucun passage sur la période."}</p>
         <p>${line.wrong_way_alert_enabled ? `Contresens à vérifier ${wrong.length}${passages.length ? ` · ${(wrong.length*100/passages.length).toFixed(1)} % des passages` : ""}` : "Détection du contresens désactivée sur cette ligne."}</p>
         ${passages.length ? `<details><summary>Historique · ${passages.length} passages</summary>
           <div class="line-report-history">${passages.slice(0,100).map(event => `<div>${elapsed(event.elapsed_seconds)} · ${esc(event.vehicle_class)} · ${esc(event.direction.toUpperCase())}${event.wrong_way ? " · Contresens à vérifier" : ""}</div>`).join("")}</div>
           ${passages.length > 100 ? "<p>100 premiers passages affichés. Le CSV contient l’historique complet.</p>" : ""}</details>` : ""}`);
     }
-    selector.onchange = interval.onchange = update;
+    for (const control of [selector, interval, fromInput, toInput, classFilter, routeClass, directionFilter, wrongFilter]) {
+      control.onchange = update;
+    }
     download.onclick = () => {
       const cell = value => {
         const text = String(value ?? "");
         return '"' + (/^[\s]*[=+\-@]/.test(text) ? "'" : "") + text.replaceAll('"','""') + '"';
       };
-      const rows = [["Session", "Source", "Lieu", "Ligne", "Temps vidéo (s)", "Classe", "Sens", "Contresens"],
+      const rows = [["Session", "Source", "Lieu", "Ligne", "Temps vidéo (s)", "Classe", "Sens", "Contresens", "Suivi"],
         ...passages.map(event => [report.started_at, report.source, report.camera_location, event.line,
-          event.elapsed_seconds.toFixed(3), event.vehicle_class, event.direction.toUpperCase(), event.wrong_way ? "Oui" : "Non"])];
+          event.elapsed_seconds.toFixed(3), event.vehicle_class, event.direction.toUpperCase(), event.wrong_way ? "Oui" : "Non", event.track_id ?? ""])];
       const url = URL.createObjectURL(new Blob(["\uFEFF", rows.map(row => row.map(cell).join(";")).join("\r\n")],
         {type: "text/csv;charset=utf-8"}));
       const link = document.createElement("a");

@@ -57,8 +57,14 @@
     const counts=obj=>Object.entries(obj||{}).filter(([,v])=>Number(v)>0).map(([k,v])=>`${esc(k)} ${v}`).join(' · ')||'aucun';
     const cameraSvg='<svg class="camera-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7.5h3l1.6-2h6.8l1.6 2h3A2 2 0 0 1 22 9.5v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z" fill="currentColor"/><circle cx="12" cy="13.5" r="4" fill="#17300b"/><circle cx="12" cy="13.5" r="2.2" fill="#d9ffad"/></svg>';
     async function loadSourceOptions(){try{const response=await fetch('/api/state',{cache:'no-store'}),data=await response.json(),select=document.getElementById('source-options');for(const name of data.video_options||[]){if([...select.options].some(option=>option.value===name))continue;const option=document.createElement('option');option.value=name;option.textContent=name;select.append(option)}select.onchange=()=>{if(select.value)document.getElementById('camera-source').value=select.value}}catch{}}
+    function sameSource(left,right){
+      if(!left||!right)return false;
+      if(left===right)return true;
+      const localName=value=>String(value).replace(/^\/data\//,"");
+      return localName(left)===localName(right);
+    }
     function cameraState(camera,active){
-      const sameFeed=!!active&&((camera.source&&camera.source===active.source)||camera.id==='__active__');
+      const sameFeed=!!active&&(sameSource(camera.source,active.source)||camera.id==='__active__');
       const fresh=sameFeed&&Number.isFinite(Number(active.updated_at))&&(Date.now()/1000-Number(active.updated_at)<8);
       if(!fresh)return {level:'unknown',label:'Aucune donnée récente',vehicles:null,alerts:0};
       const vehicles=Math.max(0,Number(active.vehicles)||0);
@@ -79,13 +85,13 @@
     function popup(camera,active){
       const state=cameraState(camera,active);const isLive=state.level!=='unknown';
       const zoneSummary=isLive?(active.zones||[]).map(zone=>`<div class="popup-meta"><b>${esc(zone.name)}</b>${zone.named!==false?` · occupation ${Number(zone.present)||0}/${Number(zone.capacity)||vehicleThreshold}`:''}${zone.forbidden?` · ZT ${Number(zone.forbidden_count)||0} alerte(s) · seuil ${Number(zone.forbidden_threshold_s)||6}s`:''}</div>`).join(''):'';
-      const metrics=isLive?`<div class="status-pill ${state.level==='alert'||state.level==='congested'?'alert':state.level==='warning'?'warning':'normal'}"><i class="state-dot ${state.level==='alert'||state.level==='congested'?'red':state.level==='warning'?'yellow':'green'}"></i>${esc(state.label)}</div><div class="kv"><span>Véhicules détectés</span><b data-camera-load>${state.vehicles??0} / ${vehicleThreshold}</b><span>Arrêts confirmés</span><b>${active.stops??0}</b><span>Alertes zone interdite</span><b>${active.forbidden_alerts??0}</b><span>Sens inverses</span><b>${active.wrong_way_alerts??0}</b><span>Traitement</span><b>${active.fps??0} FPS · GPU ${active.gpu??0}%</b></div>${zoneSummary?`<div class="rule"></div><b>Seuils par zone</b>${zoneSummary}`:''}<div class="rule"></div><b>Comptage par classe</b><div class="popup-meta">${counts(active.classes)}</div>${(active.lines||[]).map(line=>`<div class="popup-meta"><b>${esc(line.name)}</b> · IN ${counts(line.in)} · OUT ${counts(line.out)}</div>`).join('')}<img class="popup-preview" src="/api/frame.mjpg" alt="Flux annoté en direct">`:`<div class="status-pill unknown"><i class="state-dot gray"></i>Aucune donnée récente pour ce flux</div><div class="popup-meta">Caméra enregistrée, mais aucun comptage actuel ne lui est associé.</div>`;
+      const metrics=isLive?`<div class="status-pill ${state.level==='alert'||state.level==='congested'?'alert':state.level==='warning'?'warning':'normal'}"><i class="state-dot ${state.level==='alert'||state.level==='congested'?'red':state.level==='warning'?'yellow':'green'}"></i>${esc(state.label)}</div><div class="kv"><span>Véhicules détectés</span><b data-camera-load>${state.vehicles??0} / ${vehicleThreshold}</b><span>Arrêts confirmés</span><b>${active.stops??0}</b><span>Alertes zone interdite</span><b>${active.forbidden_alerts??0}</b><span>Sens inverses</span><b>${active.wrong_way_alerts??0}</b><span>Traitement</span><b>${active.fps??0} FPS · GPU ${active.gpu??0}%</b></div>${zoneSummary?`<div class="rule"></div><b>Seuils par zone</b>${zoneSummary}`:''}<div class="rule"></div><b>Comptage par classe</b><div class="popup-meta" data-camera-classes>${counts(active.classes)}</div>${(active.lines||[]).map(line=>`<div class="popup-meta"><b>${esc(line.name)}</b> · IN ${counts(line.in)} · OUT ${counts(line.out)}</div>`).join('')}<img class="popup-preview" src="/api/frame.mjpg" alt="Flux annoté en direct">`:`<div class="status-pill unknown"><i class="state-dot gray"></i>Aucune donnée récente pour ce flux</div><div class="popup-meta">Caméra enregistrée, mais aucun comptage actuel ne lui est associé.</div>`;
       const controls=camera.id&&camera.id!=='__active__'?`<button class="delete-button" data-edit-camera="${esc(camera.id)}" title="Modifier cette caméra" aria-label="Modifier cette caméra">✎</button><button class="delete-button" data-delete-camera="${esc(camera.id)}" title="Supprimer cette caméra" aria-label="Supprimer cette caméra">×</button>`:'';
       return `<div class="popup-title">${esc(camera.name||camera.camera||'Caméra')}</div><div class="popup-meta">${esc(camera.place||'')}${camera.latitude!=null?` · ${Number(camera.latitude).toFixed(6)}, ${Number(camera.longitude).toFixed(6)}`:''}</div>${metrics}<div class="popup-buttons"><button class="configure-button" data-select-camera="${esc(camera.id)}">${cameraSvg}Utiliser cette caméra</button><a href="/#recordings" target="_top">Vidéos</a>${controls}</div>`;
     }
     function render(data){
       latest=data;const list=document.getElementById('camera-list');const active=data.active;const threshold=Number(data.camera_vehicle_threshold??active?.camera_vehicle_threshold);if(threshold>=1)vehicleThreshold=threshold;const thresholdOutput=document.getElementById('vehicle-threshold');if(thresholdOutput)thresholdOutput.textContent=String(vehicleThreshold);const cameras=[...(data.cameras||[])];cameraRegistry.clear();cameras.forEach(camera=>cameraRegistry.set(String(camera.id),camera));
-      const matches=active&&cameras.some(c=>c.source&&c.source===active.source);
+      const matches=active&&cameras.some(c=>sameSource(c.source,active.source));
       if(active&&!matches)cameras.push({id:'__active__',name:active.camera||'Caméra active',source:active.source,latitude:active.latitude,longitude:active.longitude,place:active.place});
       list.innerHTML=cameras.length?cameras.map(c=>{const state=cameraState(c,active);const stateClass=state.level==='alert'||state.level==='congested'?'red':state.level==='warning'?'yellow':state.level==='normal'?'green':'gray';const statusText=state.level==='unknown'?'AUCUNE DONNÉE':state.label.toLocaleUpperCase('fr-FR');return `<div class="camera-row" data-id="${esc(c.id)}"><b>${esc(c.name)}</b><div class="muted">${esc(c.place||c.source||'Position enregistrée')}</div><span class="tag"><i class="state-dot ${stateClass}"></i>${esc(statusText)}${state.vehicles===null?'':` · ${state.vehicles}/${vehicleThreshold}`}</span></div>`}).join(''):'<p class="muted">Aucun point caméra. Ajoutez une caméra pour commencer.</p>';
       const heatPoints=[];
@@ -95,6 +101,14 @@
         const element=marker.getPopup().getElement();
         const load=element?.querySelector('[data-camera-load]');
         const pill=element?.querySelector('.status-pill');
+        const classes=element?.querySelector('[data-camera-classes]');
+        if(Boolean(load)!==(state.vehicles!==null)){
+          marker.setPopupContent(popup(c,active));
+        }else if(classes&&state.vehicles!==null){
+          const text=Object.entries(active.classes||{}).filter(([,value])=>Number(value)>0)
+            .map(([name,value])=>`${name} ${Number(value)}`).join(' · ')||'aucun';
+          if(classes.textContent!==text)classes.textContent=text;
+        }
         if(load&&state.vehicles!==null)load.textContent=`${state.vehicles} / ${vehicleThreshold}`;
         if(pill&&load&&state.vehicles!==null){
           const level=state.level==='alert'||state.level==='congested'?'alert':state.level==='warning'?'warning':'normal';

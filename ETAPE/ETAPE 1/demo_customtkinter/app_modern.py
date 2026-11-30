@@ -1838,10 +1838,26 @@ class ModernDemo(Demo):
                     continue
                 polygon = np.asarray(points, dtype=np.int32)
                 overlay = image.copy()
-                backend.cv2.fillPoly(overlay, [polygon], bgr_accent)
+                color = backend.BGR[direction]
+                backend.cv2.fillPoly(overlay, [polygon], color)
                 alpha = 0.13 if role == "in" else 0.07
                 image = backend.cv2.addWeighted(overlay, alpha, image, 1 - alpha, 0)
-                backend.cv2.polylines(image, [polygon], True, bgr_accent, 3, backend.cv2.LINE_AA)
+                backend.cv2.polylines(image, [polygon], True, color, 3, backend.cv2.LINE_AA)
+                x, y = map(int, polygon[0])
+                cv2 = backend.cv2
+                x, y = max(5, x + 6), max(22, y + 19)
+                label = f"{direction} {role.upper()}"
+                cv2.putText(image, label, (x, y), cv2.FONT_HERSHEY_SIMPLEX, .64, (20, 20, 20), 4, cv2.LINE_AA)
+                cv2.putText(image, label, (x, y), cv2.FONT_HERSHEY_SIMPLEX, .64, color, 2, cv2.LINE_AA)
+                if role == "out":
+                    for origin in DIRECTIONS:
+                        count = len(self.routes.get((origin, direction), ()))
+                        if not count:
+                            continue
+                        y += 22
+                        cv2.rectangle(image, (x - 3, y - 16), (x + 95, y + 4), (20, 20, 20), -1)
+                        cv2.putText(image, f"{origin}: {count}", (x, y), cv2.FONT_HERSHEY_SIMPLEX,
+                                    .6, backend.BGR[origin], 2, cv2.LINE_AA)
         return image
 
     @staticmethod

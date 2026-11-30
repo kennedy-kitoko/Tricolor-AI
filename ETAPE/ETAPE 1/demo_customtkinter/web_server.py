@@ -208,7 +208,7 @@ def state_snapshot() -> dict[str, Any]:
             }
         ).model_dump(by_alias=True)
     zones = []
-    for name, polygon in ui.custom_zones.items():
+    for name, polygon in ui.rule_polygons().items():
         metrics = ui.custom_zone_metrics.get(name)
         zone_classes: dict[str, int] = {}
         if tracked is not None and tracked.class_id is not None and ui.model is not None and len(polygon) >= 3:
@@ -296,6 +296,7 @@ def state_snapshot() -> dict[str, Any]:
         "latitude": ui.map_lat_var.get(),
         "longitude": ui.map_lon_var.get(),
         "metrics": {direction: item.model_dump() for direction, item in ui.zone_metrics.items()},
+        "route_classes": {f"{origin}>{dest}": dict(counts) for (origin, dest), counts in ui.route_classes.items()},
         "routes": {f"{origin}>{destination}": len(ui.routes[(origin, destination)]) for origin in DIRECTIONS for destination in DIRECTIONS},
         "average_traversal_s": round(float(ui.average_traversal_seconds), 2),
         "total_crossed": int(ui.total_crossed_vehicles),
@@ -318,6 +319,30 @@ def map_page_redirect():
 @app.get("/map/embed", response_class=HTMLResponse)
 def map_page():
     return FileResponse(ROOT / "camera_map.html", headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
+
+
+@app.get("/api/line-analytics")
+async def live_line_analytics():
+    def snapshot():
+        if ui is None:
+            return {"lines": {}, "line_passages": []}
+        return {
+            "source": Path(str(ui.source or "")).name,
+            "started_at": ui.report_started_at,
+            "duration_seconds": ui.index / max(ui.fps, 1.0),
+            "lines": {
+                name: {
+                    "in_total": int(counter.in_count),
+                    "out_total": int(counter.out_count),
+                    "in_by_class": ui.class_counts(counter.in_count_per_class),
+                    "out_by_class": ui.class_counts(counter.out_count_per_class),
+                    "wrong_way_alert_enabled": name in ui.wrong_way_lines,
+                }
+                for name, counter in ui.line_counters.items()
+            },
+            "line_passages": None if ui.is_live_source() else list(ui.report_line_passages),
+        }
+    return await asyncio.to_thread(on_ui_thread, snapshot)
 
 
 @app.get("/api/state")
@@ -487,12 +512,13 @@ async def control(request: ControlRequest):
             ui.draw()
         elif action == "zone_settings":
             name = str(payload.get("name", "")).strip()
-            if name not in ui.custom_zones:
-                raise ValueError("Sélectionnez une zone personnalisée.")
+            from app import approach_polygons
+            if name not in ui.custom_zones and name not in approach_polygons(ui.zones):
+                raise ValueError("Sélectionnez une zone ou une voie existante.")
             profile = current_profile()
             named = bool(payload.get("named"))
             forbidden = bool(payload.get("forbidden"))
-            if not named and not forbidden:
+            if not named and not forbidden and name in ui.custom_zones:
                 raise ValueError("Choisissez Zone nommée, Zone interdite, ou les deux.")
             profile["named_zones"] = [z for z in profile["named_zones"] if z != name]
             profile["forbidden_zones"] = [z for z in profile["forbidden_zones"] if z != name]
