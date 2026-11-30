@@ -12,8 +12,9 @@ import ctypes
 from collections import defaultdict, deque
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 from tkinter import Canvas, filedialog, messagebox, ttk
-from typing import Literal
+from typing import Any, Literal
 
 import cv2
 import customtkinter as ctk
@@ -39,6 +40,16 @@ BGR = {k: tuple(int(v[i:i+2], 16) for i in (5,3,1)) for k,v in COLORS.items()}
 # Classes conservées pour l'affichage et le suivi.  Les modèles entraînés
 # peuvent nommer la moto « motorcycle », « motorbike » ou « bike ».
 DETECTABLE_CLASSES = {"car", "truck", "bus", "motorcycle", "motorbike", "bike", "person"}
+CLASS_NAME_ALIASES = {
+    "men": "person", "man": "person", "human": "person", "personne": "person",
+    "camion": "truck", "voiture": "car", "moto": "motorcycle",
+    "motorbike": "motorcycle", "bike": "motorcycle", "autobus": "bus",
+}
+
+
+def canonical_class_name(value: object) -> str:
+    name = str(value).lower().strip()
+    return CLASS_NAME_ALIASES.get(name, name)
 VEHICLES = {"car", "truck", "bus", "motorcycle", "motorbike", "bike"}
 NO_ZONES = "Sans zones"
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".ts"}
@@ -113,6 +124,7 @@ class ZoneProfile(BaseModel):
     count_line_directions: dict[str, Literal["in", "out"]] = Field(default_factory=dict)
     wrong_way_lines: set[str] = Field(default_factory=set)
     speed_calibration: SpeedCalibration | None = None
+    source_name: str | None = Field(default=None, max_length=240)
 
     @model_validator(mode="after")
     def validate_profile(self):
@@ -185,16 +197,59 @@ class AdaptiveConfig(BaseModel):
     max_green: float = Field(default=60.0, ge=0.0)
     yellow_time: float = Field(default=5.0, ge=0.0)
     all_red_time: float = Field(default=2.0, ge=0.0)
+    phase_green_times: dict[str, float] = Field(default_factory=lambda: {"ETWT": 20.0, "NTST": 20.0, "ELWL": 10.0, "NLSL": 10.0})
     telegram_alerts_enabled: bool = True
     telegram_reminder_interval: int = Field(default=20, ge=5, le=3600)
     stationary_alert_delay: float = Field(default=6.0, ge=1.0, le=3600.0)
+    camera_stop_alerts_enabled: bool = True
     camera_location: str = Field(default="", max_length=160)
+    confidence_threshold: float = Field(default=0.15, ge=0.01, le=1.0)
+    selected_classes: list[str] = Field(default_factory=lambda: ["car", "truck", "motorcycle", "person", "bus"])
+    annotation_style: str = "Actuelle"
+    annotation_red: bool = False
+    show_detection_labels: bool = True
+    show_traces: bool = True
+    show_speed_labels: bool = False
+    crop_click_enabled: bool = False
+    person_blur_by_source: dict[str, bool] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_green_window(self):
         if self.min_green > self.max_green:
             raise ValueError("Le vert minimum ne peut pas dépasser le vert maximum.")
+        expected = {"ETWT", "NTST", "ELWL", "NLSL"}
+        if set(self.phase_green_times) != expected or any(not 1 <= float(value) <= 300 for value in self.phase_green_times.values()):
+            raise ValueError("Définissez une durée de vert de 1 à 300 secondes pour chacune des quatre phases.")
         return self
+
+
+class LinePassage(BaseModel):
+    line: str
+    vehicle_class: str
+    direction: Literal["in", "out"]
+    elapsed_seconds: float = Field(ge=0)
+    wrong_way: bool
+
+
+class ProcessingReport(BaseModel):
+    """Versioned, validated report for one completed video analysis."""
+
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal[1] = 1
+    source: str
+    zone_profile: str
+    camera_location: str
+    started_at: str | None
+    completed_at: str
+    duration_seconds: float = Field(ge=0)
+    processed_frames: int = Field(ge=0)
+    camera_metrics: dict[str, Any]
+    class_detection_frames: dict[str, int]
+    line_passages: list[LinePassage] | None = None
+    lines: dict[str, dict[str, Any]]
+    zones: list[dict[str, Any]]
+    events: list[dict[str, Any]]
+    summary: dict[str, Any]
 
 
 class SourceSpec(BaseModel):
@@ -303,24 +358,17 @@ class StillImageCapture:
 
 def discover_camera_sources(max_index: int = 8) -> list[str]:
     """Détecte les webcams accessibles par le conteneur sans lever d'erreur."""
-    found = []
-    dev_dir = Path("/dev")
-    device_nodes = sorted(dev_dir.glob("video*")) if dev_dir.exists() else []
-    # OpenCV tente sinon huit périphériques inexistants et écrit des erreurs
-    # V4L2 dans la sortie du conteneur.
-    for index in range(min(max_index, len(device_nodes))):
-        capture = cv2.VideoCapture(index)
-        try:
-            if capture.isOpened():
-                found.append(f"{CAMERA_PREFIX}{index}")
-        finally:
-            capture.release()
-    if dev_dir.exists():
-        for device in device_nodes:
-            label = f"Caméra USB {device.name}"
-            if label not in found:
-                found.append(label)
-    return found
+    if os.name == "nt":
+        found = []
+        for index in range(max_index):
+            capture = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+            try:
+                if capture.isOpened():
+                    found.append(f"{CAMERA_PREFIX}{index}")
+            finally:
+                capture.release()
+        return found
+    return [f"{CAMERA_PREFIX}{device.name}" for device in sorted(Path("/dev").glob("video[0-9]*"))]
 
 
 def open_video_capture(path):
@@ -331,6 +379,10 @@ def open_video_capture(path):
             value = int(value)
         except (TypeError, ValueError):
             pass
+        if isinstance(value, str) and value.startswith("video") and value[5:].isdigit():
+            value = f"/dev/{value}"
+        if os.name == "nt" and isinstance(value, int):
+            return cv2.VideoCapture(value, cv2.CAP_DSHOW), "USB"
         return cv2.VideoCapture(value), "USB"
     if Path(str(path)).suffix.lower() in {".jpg", ".jpeg", ".png", ".bmp", ".webp"}:
         return StillImageCapture(path), "Image"
@@ -384,6 +436,22 @@ class Demo(ctk.CTk):
         self.forbidden_thresholds = {}
         self.stationary_alerts = {}
         self.forbidden_zone_alerts = {}
+        self.event_snapshots = {}
+        self.event_snapshot_files = {}
+        self.report_event_history = []
+        self.report_line_passages = []
+        self.report_event_keys = set()
+        self.report_class_frames = {}
+        self.report_zone_max = {}
+        self.report_speed_sum = 0.0
+        self.report_speed_samples = 0
+        self.report_speed_max = 0.0
+        self.report_fps_sum = 0.0
+        self.report_fps_max = 0.0
+        self.report_fps_samples = 0
+        self.report_object_peak = 0
+        self.report_started_at = None
+        self.last_processing_report = None
         self.custom_zone_detectors = {}
         self.count_lines = {}
         self.count_line_directions = {}
@@ -435,6 +503,7 @@ class Demo(ctk.CTk):
             os.environ.get("TRICOLOR_TELEGRAM_CONFIG", str(self.config_path.parent / "telegram.json"))
         )
         config = self.read_control_config()
+        self.person_blur_by_source = config.person_blur_by_source.copy()
         self.zone_vehicle_threshold_var.set(str(config.max_vehicles))
         self.forbidden_threshold_var.set(str(config.stationary_alert_delay))
         self.direction = ctk.StringVar(value="N")
@@ -447,12 +516,16 @@ class Demo(ctk.CTk):
             value="Caméra USB (direct)" if startup_source.startswith(("http://", "https://")) else Path(startup_source).name
         )
         self.zone_choice = ctk.StringVar(value=Path(os.environ.get("TRICOLOR_ZONES", "")).name)
-        self.annotation_style = ctk.StringVar(value="Actuelle")
-        self.annotation_red = ctk.BooleanVar(value=False)
+        self.annotation_style = ctk.StringVar(value=config.annotation_style)
+        self.annotation_red = ctk.BooleanVar(value=config.annotation_red)
         self.annotation_color_text = ctk.StringVar(value="Annotations : vert")
-        self.show_traces = ctk.BooleanVar(value=True)
-        self.confidence_var = ctk.StringVar(value="0.15")
-        self.class_selection = {name: ctk.BooleanVar(value=True) for name in ("car", "truck", "motorcycle", "person", "bus")}
+        self.show_traces = ctk.BooleanVar(value=config.show_traces)
+        self.show_detection_labels = ctk.BooleanVar(value=config.show_detection_labels)
+        self.show_speed_labels = ctk.BooleanVar(value=config.show_speed_labels)
+        self.crop_click_enabled = ctk.BooleanVar(value=config.crop_click_enabled)
+        self.confidence_var = ctk.StringVar(value=str(config.confidence_threshold))
+        selected_classes = set(config.selected_classes)
+        self.class_selection = {name: ctk.BooleanVar(value=name in selected_classes) for name in ("car", "truck", "motorcycle", "person", "bus")}
         self.status = ctk.StringVar(value="Ouvrir une vidéo et dessiner les zones.")
         self.backend_status = ctk.StringVar(value=self.backend_name())
         self.gpu_status = ctk.StringVar(value="GPU · initialisation")
@@ -465,7 +538,12 @@ class Demo(ctk.CTk):
         self.max_green_var = ctk.StringVar(value=str(config.max_green))
         self.yellow_time_var = ctk.StringVar(value=str(config.yellow_time))
         self.all_red_time_var = ctk.StringVar(value=str(config.all_red_time))
+        self.phase_green_time_vars = {
+            name: ctk.StringVar(value=str(config.phase_green_times[name]))
+            for name in ("ETWT", "NTST", "ELWL", "NLSL")
+        }
         self.telegram_alerts_enabled = ctk.BooleanVar(value=config.telegram_alerts_enabled)
+        self.camera_stop_alerts_enabled = ctk.BooleanVar(value=config.camera_stop_alerts_enabled)
         self.telegram_reminder_interval_var = ctk.StringVar(value=str(config.telegram_reminder_interval))
         self.stationary_alert_delay_var = ctk.StringVar(value=str(config.stationary_alert_delay))
         self.camera_location_var = ctk.StringVar(value=config.camera_location)
@@ -564,6 +642,7 @@ class Demo(ctk.CTk):
             text_padding=5,
             text_position=sv.Position.CENTER,
         )
+        self.person_blur_annotator = sv.BlurAnnotator()
         self.heat_map_annotator = sv.HeatMapAnnotator()
         self.trace_annotator = sv.TraceAnnotator(
             color=green,
@@ -893,10 +972,21 @@ class Demo(ctk.CTk):
             max_green=float(self.max_green_var.get()),
             yellow_time=float(self.yellow_time_var.get()),
             all_red_time=float(self.all_red_time_var.get()),
+            phase_green_times={name: float(var.get()) for name, var in self.phase_green_time_vars.items()},
             telegram_alerts_enabled=bool(self.telegram_alerts_enabled.get()),
             telegram_reminder_interval=int(self.telegram_reminder_interval_var.get()),
             stationary_alert_delay=float(self.stationary_alert_delay_var.get().replace(",", ".")),
+            camera_stop_alerts_enabled=bool(self.camera_stop_alerts_enabled.get()),
             camera_location=self.camera_location_var.get().strip(),
+            confidence_threshold=self.detection_confidence(),
+            selected_classes=[name for name, variable in self.class_selection.items() if variable.get()],
+            annotation_style=self.annotation_style.get(),
+            annotation_red=bool(self.annotation_red.get()),
+            show_detection_labels=bool(self.show_detection_labels.get()),
+            show_traces=bool(self.show_traces.get()),
+            show_speed_labels=bool(self.show_speed_labels.get()),
+            crop_click_enabled=bool(self.crop_click_enabled.get()),
+            person_blur_by_source=self.person_blur_by_source,
         )
 
     def safe_control_values(self):
@@ -1305,6 +1395,95 @@ class Demo(ctk.CTk):
         self.record_button_text.set("Arrêter l'enregistrement")
         self.status.set(f"Enregistrement en cours : {self.recording_path.name}")
 
+    def write_processing_report(self):
+        """Écrit un rapport lisible et exploitable à la fin d'une vidéo."""
+        export_dir = Path(os.environ.get("TRICOLOR_EXPORT_DIR", "/data/outputs"))
+        report_dir = export_dir / "rapports"
+        report_dir.mkdir(parents=True, exist_ok=True)
+        completed_at = datetime.now().astimezone().isoformat(timespec="seconds")
+        line_metrics = {}
+        for name, counter in self.line_counters.items():
+            line_metrics[name] = {
+                "in_total": int(counter.in_count),
+                "in_by_class": self.class_counts(counter.in_count_per_class),
+                "out_total": int(counter.out_count),
+                "out_by_class": self.class_counts(counter.out_count_per_class),
+                "normal_direction": self.count_line_directions.get(name, "in"),
+                "wrong_way_alert_enabled": name in self.wrong_way_lines,
+            }
+        report = {
+            "schema_version": 1,
+            "source": Path(str(self.source or "source_inconnue")).name,
+            "zone_profile": getattr(self, "_last_loaded_profile", None) or NO_ZONES,
+            "camera_location": self.camera_location_var.get().strip(),
+            "started_at": self.report_started_at,
+            "completed_at": completed_at,
+            "duration_seconds": round(self.index / max(self.fps, 1.0), 2),
+            "processed_frames": int(self.index),
+            "camera_metrics": {"peak_objects_in_frame": int(self.report_object_peak),
+                               "vehicle_threshold": int(self.camera_vehicle_threshold_var.get()),
+                               "whole_frame_stop_alerts_enabled": bool(self.camera_stop_alerts_enabled.get()),
+                               "whole_frame_stop_delay_seconds": float(self.stationary_alert_delay_var.get().replace(",", "."))},
+            "class_detection_frames": dict(sorted(self.report_class_frames.items())),
+            "lines": line_metrics,
+            "line_passages": self.report_line_passages,
+            "zones": [
+                {"name": name, "max_objects_in_frame": int(self.report_zone_max.get(name, 0)),
+                 "max_dwell_seconds": round(float(metrics.max_dwell_seconds), 2),
+                 "capacity_threshold": int(self.zone_vehicle_thresholds.get(name, 20)),
+                 "named": name in self.named_zone_names, "forbidden": name in self.forbidden_zone_names}
+                for name, metrics in self.custom_zone_metrics.items()
+            ],
+            "events": self.report_event_history,
+            "summary": {"total_crossings": int(self.total_crossed_vehicles),
+                        "average_traversal_seconds": round(float(self.average_traversal_seconds), 2),
+                        "mean_inference_fps": round(self.report_fps_sum / self.report_fps_samples, 2) if self.report_fps_samples else 0.0,
+                        "peak_inference_fps": round(self.report_fps_max, 2),
+                        "average_speed_kmh": round(self.report_speed_sum / self.report_speed_samples, 2) if self.report_speed_samples else None,
+                        "maximum_speed_kmh": round(self.report_speed_max, 2) if self.report_speed_samples else None,
+                        "stop_events": sum(event.get("type") == "VEHICULE IMMOBILE" for event in self.report_event_history),
+                        "forbidden_zone_events": sum("ZONE INTERDITE" in str(event.get("type", "")) for event in self.report_event_history),
+                        "wrong_way_events": sum(event.get("type") == "SENS INVERSE" for event in self.report_event_history)},
+        }
+        report = ProcessingReport.model_validate(report).model_dump(mode="json")
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        stem = Path(str(self.source or "video")).stem[:80]
+        destination = report_dir / f"{stem}_rapport_{stamp}.json"
+        destination.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        lines = [f"# Rapport de traitement — {report['source']}", "", f"- Profil : {report['zone_profile']}",
+                 f"- Caméra / lieu : {report['camera_location'] or 'Non renseigné'}", f"- Début : {report['started_at'] or 'Non renseigné'}",
+                 f"- Fin : {completed_at}", f"- Durée analysée : {report['duration_seconds']:.2f} s", f"- Images traitées : {report['processed_frames']}", "",
+                 "## Résumé", f"- Traversées : {report['summary']['total_crossings']}",
+                 f"- Temps moyen de traversée : {report['summary']['average_traversal_seconds']:.2f} s",
+                 f"- Inférence : moyenne {report['summary']['mean_inference_fps']:.2f} FPS, maximum {report['summary']['peak_inference_fps']:.2f} FPS",
+                 f"- Vitesse estimée : {report['summary']['average_speed_kmh'] if report['summary']['average_speed_kmh'] is not None else 'non calibrée'} km/h en moyenne",
+                 f"- Arrêts confirmés : {report['summary']['stop_events']}",
+                 f"- Présences en zone interdite : {report['summary']['forbidden_zone_events']}",
+                 f"- Sens inverses : {report['summary']['wrong_way_events']}", "", "## Détections par classe (somme des images)"]
+        lines.extend(f"- {name} : {count}" for name, count in report["class_detection_frames"].items())
+        lines.extend(["", "## Comptage des lignes"])
+        if line_metrics:
+            for name, values in line_metrics.items():
+                lines.append(f"- **{name}** — IN {values['in_total']} ({values['in_by_class'] or 'aucun'}) ; OUT {values['out_total']} ({values['out_by_class'] or 'aucun'}) ; sens normal {values['normal_direction'].upper()}.")
+        else:
+            lines.append("Aucune ligne configurée.")
+        lines.extend(["", "## Zones"])
+        if report["zones"]:
+            for zone in report["zones"]:
+                functions = [label for label, enabled in (("ZN", zone["named"]), ("ZT", zone["forbidden"])) if enabled]
+                lines.append(f"- **{zone['name']}** — maximum {zone['max_objects_in_frame']} objet(s) dans une image ; attente max {zone['max_dwell_seconds']:.1f} s ; fonctions : {', '.join(functions) or 'aucune'}")
+        else:
+            lines.append("Aucune zone personnalisée configurée.")
+        lines.extend(["", "## Événements confirmés"])
+        if report["events"]:
+            lines.extend(f"- {event.get('timestamp', 'heure inconnue')} · {event.get('type', 'événement')} · {event.get('class', 'classe inconnue')} · {event.get('zone') or event.get('line') or ''} · {float(event.get('seconds', 0)):.1f} s · suivi #{event.get('track_id', '—')}" for event in report["events"])
+        else:
+            lines.append("Aucun événement confirmé.")
+        destination.with_suffix(".md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.last_processing_report = str(destination)
+        self.status.set(f"Rapport de traitement enregistré : {destination.name}")
+        return destination
+
     def stop_recording(self):
         if self.writer is None:
             return
@@ -1422,9 +1601,14 @@ class Demo(ctk.CTk):
         self.draw()
         no_zones = zones_path == ""
         if no_zones:
-            self.zones = {d: {"in": [], "out": []} for d in DIRECTIONS}
-            self.zones_enabled = False
-            self.zone_choice.set(NO_ZONES)
+            # A new source with "Sans zones" must not inherit another camera's
+            # named zones, count lines, alert settings, or their cached counters.
+            if hasattr(self, "_clear_all_zones"):
+                self._clear_all_zones()
+            else:
+                self.zones = {d: {"in": [], "out": []} for d in DIRECTIONS}
+                self.zones_enabled = False
+                self.zone_choice.set(NO_ZONES)
             self.startup_zones_loaded = True
             self.reset()
         startup_zones = None if no_zones else (zones_path or os.environ.get("TRICOLOR_ZONES"))
@@ -1841,7 +2025,7 @@ class Demo(ctk.CTk):
         )
         if path:
             h,w = self.frame.shape[:2]
-            Path(path).write_text(json.dumps({"size":[w,h],"zones":self.zones,"custom_zones":self.custom_zones,"named_zones":sorted(self.named_zone_names),"custom_zone_classes":{k: sorted(v) for k,v in self.custom_zone_class_filters.items()},"forbidden_zone_classes":{k: sorted(v) for k,v in self.forbidden_zone_classes.items()},"forbidden_zones":sorted(self.forbidden_zone_names),"stationary_thresholds":self.stationary_thresholds,"zone_vehicle_thresholds":self.zone_vehicle_thresholds,"forbidden_thresholds":self.forbidden_thresholds,"count_lines":self.count_lines,"count_line_directions":self.count_line_directions,"wrong_way_lines":sorted(self.wrong_way_lines),"speed_calibration":self.speed_calibration or None}, indent=2), encoding="utf-8")
+            Path(path).write_text(json.dumps({"size":[w,h],"zones":self.zones,"custom_zones":self.custom_zones,"named_zones":sorted(self.named_zone_names),"custom_zone_classes":{k: sorted(v) for k,v in self.custom_zone_class_filters.items()},"forbidden_zone_classes":{k: sorted(v) for k,v in self.forbidden_zone_classes.items()},"forbidden_zones":sorted(self.forbidden_zone_names),"stationary_thresholds":self.stationary_thresholds,"zone_vehicle_thresholds":self.zone_vehicle_thresholds,"forbidden_thresholds":self.forbidden_thresholds,"count_lines":self.count_lines,"count_line_directions":self.count_line_directions,"wrong_way_lines":sorted(self.wrong_way_lines),"speed_calibration":self.speed_calibration or None,"source_name":Path(str(self.source)).name if self.source else None}, indent=2), encoding="utf-8")
             values = self.zone_profile_names()
             self.zone_menu.configure(values=values)
             self.zone_choice.set(Path(path).name)
@@ -1895,6 +2079,10 @@ class Demo(ctk.CTk):
                         for x, y in saved_calibration["source_points"]
                     ]
                     data["speed_calibration"] = saved_calibration
+            # Geometry has now been adapted to the active frame. Keep profile
+            # dimensions in sync so reloads cannot scale points a second time.
+            if target_w and target_h:
+                data["size"] = [int(target_w), int(target_h)]
             self.zones = data["zones"]
             self.custom_zones = {str(name): points for name, points in data.get("custom_zones", {}).items()}
             self.forbidden_zone_classes = {str(name): set(values) for name, values in data.get("forbidden_zone_classes", {}).items()}
@@ -1952,6 +2140,16 @@ class Demo(ctk.CTk):
             messagebox.showerror("Zones", str(exc))
 
     def reset(self):
+        self.report_line_passages.clear()
+        # Recreate each Supervision LineZone so its IN/OUT totals and per-class
+        # counters return to zero while keeping the line geometry intact.
+        self.line_counters = {
+            name: sv.LineZone(
+                start=sv.Point(x=int(points[0][0]), y=int(points[0][1])),
+                end=sv.Point(x=int(points[1][0]), y=int(points[1][1])),
+            )
+            for name, points in self.count_lines.items()
+        }
         self.tracks = {}
         self.stationary_alerts = {}
         self.forbidden_zone_alerts = {}
@@ -2061,6 +2259,18 @@ class Demo(ctk.CTk):
         self.gpu_util = 0
         self.perf_history.clear()
         self.reset()
+        self.report_started_at = datetime.now().astimezone().isoformat(timespec="seconds")
+        self.report_event_history = []
+        self.report_event_keys = set()
+        self.report_class_frames = {}
+        self.report_zone_max = {}
+        self.report_speed_sum = 0.0
+        self.report_speed_samples = 0
+        self.report_speed_max = 0.0
+        self.report_fps_sum = 0.0
+        self.report_fps_max = 0.0
+        self.report_fps_samples = 0
+        self.report_object_peak = 0
         if self.model is None:
             try:
                 if not torch.cuda.is_available():
@@ -2187,7 +2397,17 @@ class Demo(ctk.CTk):
         if not ok:
             self.pause()
             self.stop_recording()
-            self.status.set("Fin de la vidéo.")
+            report = None
+            if not self.is_live_source():
+                try:
+                    report = self.write_processing_report()
+                except Exception as exc:
+                    LOGGER.exception("Échec du rapport vidéo")
+                    self.status.set(f"Vidéo terminée ; rapport non créé : {exc}")
+            if report is not None:
+                self.status.set(f"Fin de la vidéo · rapport : {report.name}")
+            elif self.is_live_source():
+                self.status.set("Flux terminé.")
             return
         self.index += 1
         now = self.index/self.fps
@@ -2210,7 +2430,9 @@ class Demo(ctk.CTk):
             detected = sv.Detections.from_ultralytics(predictions)
             if detected.class_id is not None:
                 selected_classes = {name for name, variable in self.class_selection.items() if variable.get()}
-                mask = np.array([str(predictions.names[int(c)]).lower() in selected_classes for c in detected.class_id], bool)
+                # Normalize model-specific labels (for example "men") before
+                # applying the UI class switches (which use "person").
+                mask = np.array([canonical_class_name(predictions.names[int(c)]) in selected_classes for c in detected.class_id], bool)
                 detected = detected[mask]
             if self.tracker is None:
                 self.tracker = sv.ByteTrack(track_activation_threshold=0.1)
@@ -2231,7 +2453,8 @@ class Demo(ctk.CTk):
                 metrics.vehicle_count = 0
             waits = {d: [] for d in DIRECTIONS}
             custom_waits = {name: [] for name in self.named_zone_names}
-            previous_stationary_ids = set(self.stationary_alerts)
+            previous_stationary_alerts = {int(key): dict(value) for key, value in self.stationary_alerts.items()}
+            previous_forbidden_alerts = {key: dict(value) for key, value in self.forbidden_zone_alerts.items()}
             self.stationary_alerts = {}
             self.forbidden_zone_alerts = {}
             annotation_indices = {d: [] for d in DIRECTIONS}
@@ -2259,7 +2482,7 @@ class Demo(ctk.CTk):
                 allowed = self.custom_zone_class_filters.get(name, set(VEHICLES) | {"person"})
                 class_ids = {
                     class_id for class_id, class_name in predictions.names.items()
-                    if str(class_name).lower() in allowed
+                    if canonical_class_name(class_name) in allowed
                 }
                 zone_detections = tracked[custom_masks[name]]
                 if zone_detections.class_id is not None:
@@ -2284,9 +2507,24 @@ class Demo(ctk.CTk):
                     self.line_wrong_way_alerts.pop(event_key, None)
             for name, counter in self.line_counters.items():
                 crossed_in, crossed_out = counter.trigger(tracked)
-                if name not in self.wrong_way_lines:
-                    continue
                 expected_direction = self.count_line_directions.get(name, "in")
+                checks_direction = name in self.wrong_way_lines
+                if not self.is_live_source():
+                    for direction, mask in (("in", crossed_in), ("out", crossed_out)):
+                        for detection_index in np.flatnonzero(mask):
+                            vehicle_class = (
+                                canonical_class_name(predictions.names[int(tracked.class_id[detection_index])])
+                                if tracked.class_id is not None else "unknown"
+                            )
+                            self.report_line_passages.append({
+                                "line": name,
+                                "vehicle_class": vehicle_class,
+                                "direction": direction,
+                                "elapsed_seconds": (self.index - 1) / self.fps,
+                                "wrong_way": checks_direction and direction != expected_direction,
+                            })
+                if not checks_direction:
+                    continue
                 wrong_way_mask = crossed_out if expected_direction == "in" else crossed_in
                 for detection_index in np.flatnonzero(wrong_way_mask):
                     if tracked.tracker_id is None or tracked.class_id is None:
@@ -2297,6 +2535,7 @@ class Demo(ctk.CTk):
                     class_name = str(predictions.names[int(tracked.class_id[detection_index])]).lower().strip()
                     class_name = {"camion": "truck", "motorbike": "motorcycle", "moto": "motorcycle", "men": "person"}.get(class_name, class_name)
                     event_key = f"wrong-way:{name}:{track_id}"
+                    previous_event = self.line_wrong_way_alerts.get(event_key, {})
                     self.line_wrong_way_alerts[event_key] = {
                         "event_key": event_key,
                         "track_id": track_id,
@@ -2308,34 +2547,36 @@ class Demo(ctk.CTk):
                         "type": "SENS INVERSE",
                         "started": now,
                         "last_seen": now,
+                        "timestamp": previous_event.get("timestamp") or datetime.now().astimezone().isoformat(timespec="seconds"),
+                        "location": self.camera_location_var.get().strip(),
                     }
             if tracked.tracker_id is not None:
                 for i, identifier in enumerate(tracked.tracker_id):
                     tid = int(identifier)
                     if tid < 0: continue
-                    raw_speed_class = str(predictions.names[int(tracked.class_id[i])]).lower().strip() if tracked.class_id is not None else ""
-                    raw_speed_class = {"camion": "truck", "moto": "motorcycle", "motorbike": "motorcycle",
-                                       "bike": "motorcycle", "autobus": "bus"}.get(raw_speed_class, raw_speed_class)
-                    if raw_speed_class not in VEHICLES:
-                        continue
+                    raw_speed_class = canonical_class_name(predictions.names[int(tracked.class_id[i])]) if tracked.class_id is not None else ""
                     x1,y1,x2,y2 = tracked.xyxy[i]
                     center = ((float(x1)+float(x2))/2,(float(y1)+float(y2))/2)
-                    foot = np.asarray([[[center[0], float(y2)]]], dtype=np.float32)
-                    if self.speed_transform is not None:
-                        measured = cv2.perspectiveTransform(foot, self.speed_transform)[0, 0]
-                    else:
-                        measured = foot[0, 0]
-                    speed_history = self.speed_histories.setdefault(tid, deque(maxlen=max(12, int(self.fps * 1.2))))
-                    speed_history.append((now, float(measured[0]), float(measured[1])))
-                    if len(speed_history) >= 2 and speed_history[-1][0] - speed_history[0][0] >= 0.5:
-                        elapsed = speed_history[-1][0] - speed_history[0][0]
-                        distance = math.dist(speed_history[0][1:], speed_history[-1][1:])
-                        speed_value = distance / elapsed
+                    if raw_speed_class in VEHICLES:
+                        foot = np.asarray([[[center[0], float(y2)]]], dtype=np.float32)
                         if self.speed_transform is not None:
-                            speed_value *= 3.6
-                            self.track_speeds[tid] = (speed_value, "km/h")
+                            measured = cv2.perspectiveTransform(foot, self.speed_transform)[0, 0]
                         else:
-                            self.track_speeds[tid] = (speed_value, "px/s")
+                            measured = foot[0, 0]
+                        speed_history = self.speed_histories.setdefault(tid, deque(maxlen=max(12, int(self.fps * 1.2))))
+                        speed_history.append((stationary_now, float(measured[0]), float(measured[1])))
+                        if len(speed_history) >= 2 and speed_history[-1][0] - speed_history[0][0] >= 0.5:
+                            elapsed = speed_history[-1][0] - speed_history[0][0]
+                            distance = math.dist(speed_history[0][1:], speed_history[-1][1:])
+                            speed_value = distance / elapsed
+                            if self.speed_transform is not None:
+                                speed_value *= 3.6
+                                self.track_speeds[tid] = (speed_value, "km/h")
+                                self.report_speed_sum += speed_value
+                                self.report_speed_samples += 1
+                                self.report_speed_max = max(self.report_speed_max, speed_value)
+                            else:
+                                self.track_speeds[tid] = (speed_value, "px/s")
                     state = self.tracks.setdefault(tid, {"origin":None,"center":None,"last":None,"still":0.0,"wait":0.0,"outs":set(),"entry_time":None,"counted_crossing":False,"custom_entries":{},"custom_stationary":{},"forbidden_entries":{}})
                     here_in = [d for d in DIRECTIONS if zone_masks[d]["in"][i]]
                     here_out = [d for d in DIRECTIONS if zone_masks[d]["out"][i]]
@@ -2363,9 +2604,7 @@ class Demo(ctk.CTk):
                     for d in here_in:
                         self.zone_metrics[d].vehicle_count += 1
                         waits[d].append(state["wait"])
-                    raw_class = str(predictions.names[int(tracked.class_id[i])]).lower() if tracked.class_id is not None else ""
-                    raw_class = {"moto": "motorcycle", "motorbike": "motorcycle", "bike": "motorcycle",
-                                 "men": "person", "human": "person", "camion": "truck"}.get(raw_class, raw_class)
+                    raw_class = canonical_class_name(predictions.names[int(tracked.class_id[i])]) if tracked.class_id is not None else ""
                     custom_candidates = []
                     for name, mask in custom_masks.items():
                         if name not in self.named_zone_names:
@@ -2387,25 +2626,36 @@ class Demo(ctk.CTk):
                     forbidden_entries = state.setdefault("forbidden_entries", {})
                     for name, forbidden_classes in self.forbidden_zone_classes.items():
                         zone_points = self.custom_zones.get(name, [])
-                        inside = bool(custom_masks.get(name, empty_zone_mask)[i])
-                        near = inside
-                        if not inside and len(zone_points) >= 3:
+                        inside = near = False
+                        if len(zone_points) >= 3:
+                            # Evaluate the saved polygon in source-frame pixels
+                            # directly. This avoids Supervision mask rounding at
+                            # the polygon edge and keeps ZT aligned with the editor.
                             contour = np.asarray(zone_points, dtype=np.float32).reshape((-1, 1, 2))
-                            signed_distance = cv2.pointPolygonTest(contour, center, True)
                             box = tracked.xyxy[i]
-                            proximity_px = max(16.0, math.hypot(float(box[2] - box[0]), float(box[3] - box[1])) * 0.18)
-                            near = signed_distance >= -proximity_px
+                            bx1, by1, bx2, by2 = map(float, box)
+                            bottom_center = ((bx1 + bx2) / 2, by2)
+                            box_points = [center, bottom_center, (bx1, by1), (bx2, by1), (bx1, by2), (bx2, by2)]
+                            distances = [cv2.pointPolygonTest(contour, (float(px), float(py)), True) for px, py in box_points]
+                            inside = cv2.pointPolygonTest(contour, (float(bottom_center[0]), float(bottom_center[1])), False) >= 0
+                            overlaps = any(distance >= 0 for distance in distances)
+                            polygon_inside_box = any(bx1 <= float(px) <= bx2 and by1 <= float(py) <= by2 for px, py in zone_points)
+                            proximity_px = max(8.0, math.hypot(bx2 - bx1, by2 - by1) * 0.12)
+                            near = inside or overlaps or polygon_inside_box or max(distances) >= -proximity_px
                         is_violation = near and raw_class in forbidden_classes
                         if is_violation:
                             entered_at = forbidden_entries.setdefault(name, now)
                             elapsed_in_zone = max(0.0, now - entered_at)
                             if elapsed_in_zone >= self.forbidden_threshold(name):
                                 event_key = f"forbidden:{name}:{tid}"
+                                previous_event = previous_forbidden_alerts.get(event_key, {})
                                 self.forbidden_zone_alerts[event_key] = {
                                     "event_key": event_key, "track_id": tid, "class": raw_class,
                                     "seconds": elapsed_in_zone, "box": tracked.xyxy[i].tolist(),
                                     "zone": name,
                                     "type": "ZONE INTERDITE" if inside else "APPROCHE ZONE INTERDITE",
+                                    "timestamp": previous_event.get("timestamp") or datetime.now().astimezone().isoformat(timespec="seconds"),
+                                    "location": self.camera_location_var.get().strip(),
                                 }
                         else:
                             forbidden_entries.pop(name, None)
@@ -2413,8 +2663,8 @@ class Demo(ctk.CTk):
                     # Une zone nommée est prioritaire. À défaut, les quatre zones
                     # directionnelles d'entrée servent aussi à détecter un arrêt.
                     stop_zone = custom_candidates[0] if custom_candidates else None
-                    if stop_zone is None and raw_class in VEHICLES:
-                        stop_zone = next((f"Voie {d}" for d in DIRECTIONS if zone_masks[d]["in"][i]), None)
+                    if stop_zone is None and raw_class in VEHICLES and self.camera_stop_alerts_enabled.get():
+                        stop_zone = next((f"Voie {d}" for d in DIRECTIONS if zone_masks[d]["in"][i]), "Caméra")
                     active_stop_zones = [stop_zone] if stop_zone else []
                     for name in list(state["custom_stationary"]):
                         if name not in active_stop_zones:
@@ -2440,11 +2690,12 @@ class Demo(ctk.CTk):
                                 stationary["elapsed"] = 0.0
                             stationary["last"] = stationary_now
                         if stationary["elapsed"] >= self.stationary_threshold(stop_zone):
-                            if tid not in previous_stationary_ids:
+                            if tid not in previous_stationary_alerts:
                                 LOGGER.info(
                                     "Arrêt confirmé : classe=%s, zone=%s, durée=%.1f s",
                                     raw_class, stop_zone, float(stationary["elapsed"]),
                                 )
+                            previous_event = previous_stationary_alerts.get(tid, {})
                             self.stationary_alerts[tid] = {
                                 "event_key": f"stop:{tid}",
                                 "track_id": tid,
@@ -2453,6 +2704,8 @@ class Demo(ctk.CTk):
                                 "box": tracked.xyxy[i].tolist(),
                                 "zone": stop_zone,
                                 "type": "VEHICULE IMMOBILE",
+                                "timestamp": previous_event.get("timestamp") or datetime.now().astimezone().isoformat(timespec="seconds"),
+                                "location": self.camera_location_var.get().strip(),
                             }
                             self.selected_track_id = tid
                     if state["origin"] in DIRECTIONS:
@@ -2468,6 +2721,15 @@ class Demo(ctk.CTk):
                 and time.monotonic() - self.last_stop_capture_monotonic >= 1.0
             )
             telegram_due = self.due_telegram_alerts()
+            if self.person_blur_by_source.get(str(self.source), False) and detected.class_id is not None and len(detected):
+                person_mask = np.asarray([
+                    canonical_class_name(predictions.names[int(class_id)]) == "person"
+                    for class_id in detected.class_id
+                ], dtype=bool)
+                if person_mask.any():
+                    image = self.person_blur_annotator.annotate(
+                        scene=image, detections=detected[person_mask]
+                    )
             telegram_source_frame = image.copy() if (telegram_due or manual_capture_due) else None
             if telegram_due or manual_capture_due:
                 # Garde une capture fraîche pour l'envoi automatique ou manuel.
@@ -2591,9 +2853,7 @@ class Demo(ctk.CTk):
                         class_name = str(predictions.names[int(tracked.class_id[detection_index])])
                     else:
                         class_name = ""
-                    class_name = class_name.lower().strip()
-                    class_name = {"camion": "truck", "moto": "motorcycle", "motorbike": "motorcycle",
-                                  "bike": "motorcycle", "autobus": "bus"}.get(class_name, class_name)
+                    class_name = canonical_class_name(class_name)
                     if class_name not in DETECTABLE_CLASSES:
                         detection_labels.append("")
                         continue
@@ -2612,7 +2872,12 @@ class Demo(ctk.CTk):
                     ):
                         speed = self.track_speeds.get(int(tracked.tracker_id[detection_index]))
                         if speed is not None and speed[1] == "km/h":
-                            display_name = f"{display_name} {speed[0]:.1f} {speed[1]}"
+                            text = f"{speed[0]:.1f} km/h"
+                            (width, height), baseline = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.65, 2)
+                            x = max(4, min(image.shape[1] - width - 4, int((box[0] + box[2] - width) / 2)))
+                            y = max(height + 4, int((box[1] + box[3]) / 2) - 20)
+                            cv2.rectangle(image, (x - 4, y - height - 4), (x + width + 4, y + baseline), (25, 25, 25), -1)
+                            cv2.putText(image, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
                     detection_labels.append(display_name)
 
                 if getattr(self, "show_detection_labels", None) is None or self.show_detection_labels.get():
@@ -2620,7 +2885,7 @@ class Demo(ctk.CTk):
                         if getattr(self, "per_class_no_zone_annotations", False):
                             for class_name, annotator in self.label_annotators.items():
                                 indices = [i for i, raw_name in enumerate(class_names)
-                                           if str(raw_name).lower().strip() == class_name and detection_labels[i]]
+                                           if canonical_class_name(raw_name) == class_name and detection_labels[i]]
                                 if indices:
                                     image = annotator.annotate(scene=image,
                                         detections=tracked[np.asarray(indices, dtype=int)],
@@ -2637,7 +2902,7 @@ class Demo(ctk.CTk):
                         for class_name, annotator in self.label_annotators.items():
                             indices = [
                                 index for index, raw_name in enumerate(class_names)
-                                if str(raw_name).lower().strip() == class_name
+                                if canonical_class_name(raw_name) == class_name
                             ]
                             if indices:
                                 image = annotator.annotate(
@@ -2686,6 +2951,38 @@ class Demo(ctk.CTk):
                         2,
                         cv2.LINE_AA,
                     )
+                current_events = [*self.stationary_alerts.values(), *self.forbidden_zone_alerts.values(), *self.line_wrong_way_alerts.values()]
+                for alert in current_events:
+                    event_key = str(alert.get("event_key", ""))
+                    if event_key and event_key not in self.event_snapshots:
+                        snapshot = self.render_zones(image.copy())
+                        self.event_snapshots[event_key] = snapshot
+                        evidence_dir = Path(os.environ.get("TRICOLOR_EXPORT_DIR", "/data/outputs")) / "alertes"
+                        safe_key = "".join(char if char.isalnum() or char in "-_" else "_" for char in event_key)[:90]
+                        event_stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                        evidence_path = evidence_dir / f"{Path(str(self.source or 'camera')).stem[:48]}_{event_stamp}_{safe_key}.jpg"
+                        try:
+                            evidence_dir.mkdir(parents=True, exist_ok=True)
+                            if cv2.imwrite(str(evidence_path), snapshot, [cv2.IMWRITE_JPEG_QUALITY, 90]):
+                                self.event_snapshot_files[event_key] = evidence_path.name
+                                alert["image_file"] = evidence_path.name
+                                alert["image_url"] = f"/api/evidence/{quote(evidence_path.name)}"
+                        except OSError:
+                            LOGGER.exception("Impossible de sauvegarder la preuve image de l’alerte")
+                        if len(self.event_snapshots) > 120:
+                            oldest = next(iter(self.event_snapshots))
+                            self.event_snapshots.pop(oldest, None)
+                            self.event_snapshot_files.pop(oldest, None)
+                    if event_key and event_key not in self.report_event_keys:
+                        self.report_event_keys.add(event_key)
+                        self.report_event_history.append(dict(alert))
+                for class_id in tracked.class_id if tracked.class_id is not None else []:
+                    class_name = str(predictions.names[int(class_id)]).lower().strip()
+                    class_name = {"camion": "truck", "motorbike": "motorcycle", "moto": "motorcycle", "bike": "motorcycle", "men": "person"}.get(class_name, class_name)
+                    self.report_class_frames[class_name] = self.report_class_frames.get(class_name, 0) + 1
+                self.report_object_peak = max(self.report_object_peak, int(len(tracked)))
+                for zone_name, metric in self.custom_zone_metrics.items():
+                    self.report_zone_max[zone_name] = max(self.report_zone_max.get(zone_name, 0), int(metric.vehicle_count))
                 if self.stationary_alerts and telegram_source_frame is not None:
                     self.last_stop_source_frame = telegram_source_frame
                     self.last_stop_annotated_frame = image.copy()
@@ -2708,6 +3005,9 @@ class Demo(ctk.CTk):
                 self.writer.write(self.render_zones(image.copy()))
             elapsed = max(time.perf_counter() - tick_started, 1e-6)
             self.processing_fps = 1.0 / elapsed
+            self.report_fps_sum += self.processing_fps
+            self.report_fps_samples += 1
+            self.report_fps_max = max(self.report_fps_max, self.processing_fps)
             self.perf_history.append(self.processing_fps)
             if self.index % 12 == 0:
                 try:

@@ -2,8 +2,10 @@ FROM tricolorai:backend
 
 WORKDIR /app
 
-# The preserved backend image already contains CUDA, TensorRT and Python dependencies.
-# Add only a virtual X display and localhost VNC bridge for the original Tkinter UI.
+# Preserve CUDA/TensorRT and the Python inference backend. Add the lightweight
+# HTTP/WebSocket layer used by the new browser UI, plus the virtual display used
+# internally by the existing engine compatibility host.
+RUN python -m pip install --no-cache-dir "fastapi>=0.110,<1" "uvicorn>=0.27,<1" "python-multipart>=0.0.9"
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
        xvfb x11-utils x11vnc fluxbox novnc websockify ffmpeg \

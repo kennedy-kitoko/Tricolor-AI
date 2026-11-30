@@ -52,8 +52,8 @@ class ModernDemo(Demo):
         self.grid_columnconfigure(2, minsize=370, weight=0)
         self.grid_rowconfigure(1, weight=1)
         self.config_entries = []
-        self.show_detection_labels = ctk.BooleanVar(value=True)
-        self.annotation_palette = ctk.StringVar(value="vert")
+        self.show_detection_labels = ctk.BooleanVar(value=self.safe_control_values().show_detection_labels)
+        self.annotation_palette = ctk.StringVar(value="rouge" if self.annotation_red.get() else "vert")
         self.per_class_no_zone_annotations = True
         self.modern_line_labels = True
         self._selected_zone_original = None
@@ -1490,6 +1490,7 @@ class ModernDemo(Demo):
 
     def _clear_all_zones(self):
         self.pause()
+        self._last_loaded_profile = None
         self.zones = {direction: {"in": [], "out": []} for direction in DIRECTIONS}
         self.custom_zones.clear()
         self.named_zone_names.clear()
@@ -1794,6 +1795,7 @@ class ModernDemo(Demo):
         self.apply_annotation_colors()
         color_name = {"vert": "vert vif", "rouge": "rouge vif", "violet": "violet vif"}[self.annotation_palette.get()]
         self.annotation_color_text.set(f"Couleur : {color_name}")
+        self.save_control_config()
         self.status.set(f"Thème global, zones et couleur de voiture : {color_name}.")
 
     def render_zones(self, image):
