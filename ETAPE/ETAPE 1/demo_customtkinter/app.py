@@ -188,6 +188,7 @@ class Demo(ctk.CTk):
         self.custom_zone_detectors = {}
         self.count_lines = {}
         self.count_line_directions = {}
+        self.count_line_classes: dict[str, set[str]] = {}
         self.wrong_way_lines = set()
         self.line_wrong_way_enabled = ctk.BooleanVar(value=False)
         self.line_counters = {}
@@ -256,6 +257,10 @@ class Demo(ctk.CTk):
         self.marker_size_percent = config.marker_size_percent
         self.marker_glow_enabled = config.marker_glow_enabled
         self.marker_glow_percent = config.marker_glow_percent
+        self.line_count_size_percent = config.line_count_size_percent
+        self.line_count_label_style = config.line_count_label_style
+        self.line_count_thickness = config.line_count_thickness
+        self.count_line_stroke = config.count_line_stroke
         self.annotation_red = ctk.BooleanVar(value=config.annotation_red)
         self.annotation_color_text = ctk.StringVar(value="Annotations : vert")
         self.show_traces = ctk.BooleanVar(value=config.show_traces)
@@ -740,6 +745,10 @@ class Demo(ctk.CTk):
             marker_size_percent=self.marker_size_percent,
             marker_glow_enabled=self.marker_glow_enabled,
             marker_glow_percent=self.marker_glow_percent,
+            line_count_size_percent=self.line_count_size_percent,
+            line_count_label_style=self.line_count_label_style,
+            line_count_thickness=self.line_count_thickness,
+            count_line_stroke=self.count_line_stroke,
             annotation_red=bool(self.annotation_red.get()),
             annotation_palette=self.annotation_palette.get() if hasattr(self, "annotation_palette") else None,
             show_detection_labels=bool(self.show_detection_labels.get()),
@@ -1614,7 +1623,7 @@ class Demo(ctk.CTk):
             self.status.set("Mode intersection : sélectionnez N, S, E ou O et in/out.")
 
     def add_selected_crop(self, image, detections):
-        """Ajoute le crop de l'objet sélectionné dans l'angle supérieur droit."""
+        """Affiche l’objet sélectionné dans un panneau agrandi en bas à droite."""
         alert_crop = any(alert["track_id"] == self.selected_track_id for alert in self.stationary_alerts.values())
         if alert_crop:
             return image
@@ -1628,20 +1637,32 @@ class Demo(ctk.CTk):
             return image
         x1, y1, x2, y2 = map(int, detections.xyxy[indexes[0]])
         h, w = image.shape[:2]
-        pad = 8
+        pad = max(8, round(max(x2 - x1, y2 - y1) * .08))
         crop = image[max(0, y1 - pad):min(h, y2 + pad), max(0, x1 - pad):min(w, x2 + pad)]
         if crop.size == 0:
             return image
+        margin = max(8, round(min(h, w) * .016))
+        panel_w = min(w - 2 * margin, max(140, round(w * .40)))
+        panel_h = min(h - 2 * margin, max(116, round(h * .58)))
+        header = max(23, round(h * .042))
+        inset = 6
+        if panel_w <= 2 * inset or panel_h <= header + 2 * inset:
+            return image
         ch, cw = crop.shape[:2]
-        scale = min(self.crop_size[0] / max(1, cw), self.crop_size[1] / max(1, ch))
-        crop = cv2.resize(crop, (max(1, int(cw * scale)), max(1, int(ch * scale))), interpolation=cv2.INTER_AREA)
-        margin = 10
-        oy, ox = margin, max(margin, w - crop.shape[1] - margin)
-        ey, ex = oy + crop.shape[0], ox + crop.shape[1]
-        if ey <= h and ex <= w:
-            image[oy:ey, ox:ex] = crop
-            cv2.rectangle(image, (ox - 3, oy - 3), (ex + 3, ey + 3), (80, 230, 80), 3)
-            cv2.putText(image, f"#{self.selected_track_id}", (ox, max(18, oy - 7)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (80, 230, 80), 2, cv2.LINE_AA)
+        scale = min((panel_w - 2 * inset) / cw, (panel_h - header - 2 * inset) / ch)
+        crop = cv2.resize(crop, (max(1, round(cw * scale)), max(1, round(ch * scale))),
+                          interpolation=cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA)
+
+        ox, oy = w - panel_w - margin, h - panel_h - margin
+        image[oy:oy + panel_h, ox:ox + panel_w] = (16, 21, 25)
+        zx = ox + (panel_w - crop.shape[1]) // 2
+        zy = oy + header + (panel_h - header - crop.shape[0]) // 2
+        image[zy:zy + crop.shape[0], zx:zx + crop.shape[1]] = crop
+        accent = (0, 240, 114)
+        cv2.rectangle(image, (ox, oy), (ox + panel_w - 1, oy + panel_h - 1), accent, 3, cv2.LINE_AA)
+        cv2.putText(image, f"Suivi #{self.selected_track_id}", (ox + 10, oy + header - 6),
+                    cv2.FONT_HERSHEY_SIMPLEX, min(.78, max(.48, header / 46)),
+                    (255, 255, 255), 2, cv2.LINE_AA)
         return image
 
     def add_stationary_alert_crop(self, image):
@@ -1824,7 +1845,7 @@ class Demo(ctk.CTk):
         )
         if path:
             h,w = self.frame.shape[:2]
-            Path(path).write_text(json.dumps({"size":[w,h],"zones":self.zones,"custom_zones":self.custom_zones,"named_zones":sorted(self.named_zone_names),"parking_zones":sorted(self.parking_zones),"custom_zone_classes":{k: sorted(v) for k,v in self.custom_zone_class_filters.items()},"forbidden_zone_classes":{k: sorted(v) for k,v in self.forbidden_zone_classes.items()},"forbidden_zones":sorted(self.forbidden_zone_names),"stationary_thresholds":self.stationary_thresholds,"zone_vehicle_thresholds":self.zone_vehicle_thresholds,"forbidden_thresholds":self.forbidden_thresholds,"forbidden_distance_px":self.forbidden_distance_px,"count_lines":self.count_lines,"count_line_directions":self.count_line_directions,"wrong_way_lines":sorted(self.wrong_way_lines),"speed_calibration":self.speed_calibration or None,"source_name":Path(str(self.source)).name if self.source else None}, indent=2), encoding="utf-8")
+            Path(path).write_text(json.dumps({"size":[w,h],"zones":self.zones,"custom_zones":self.custom_zones,"named_zones":sorted(self.named_zone_names),"parking_zones":sorted(self.parking_zones),"custom_zone_classes":{k: sorted(v) for k,v in self.custom_zone_class_filters.items()},"forbidden_zone_classes":{k: sorted(v) for k,v in self.forbidden_zone_classes.items()},"forbidden_zones":sorted(self.forbidden_zone_names),"stationary_thresholds":self.stationary_thresholds,"zone_vehicle_thresholds":self.zone_vehicle_thresholds,"forbidden_thresholds":self.forbidden_thresholds,"forbidden_distance_px":self.forbidden_distance_px,"count_lines":self.count_lines,"count_line_directions":self.count_line_directions,"count_line_classes":{name:sorted(values) for name,values in self.count_line_classes.items() if name in self.count_lines},"wrong_way_lines":sorted(self.wrong_way_lines),"speed_calibration":self.speed_calibration or None,"source_name":Path(str(self.source)).name if self.source else None}, indent=2), encoding="utf-8")
             values = self.zone_profile_names()
             self.zone_menu.configure(values=values)
             self.zone_choice.set(Path(path).name)
@@ -1913,6 +1934,7 @@ class Demo(ctk.CTk):
                 name: data.get("count_line_directions", {}).get(name, "in")
                 for name in self.count_lines
             }
+            self.count_line_classes = {name: set(values) for name, values in data.get("count_line_classes", {}).items() if name in self.count_lines}
             self.wrong_way_lines = set(data.get("wrong_way_lines", [])) & set(self.count_lines)
             calibration = data.get("speed_calibration") or {}
             self.speed_calibration = calibration if isinstance(calibration, dict) else {}
@@ -2374,21 +2396,31 @@ class Demo(ctk.CTk):
                 elif now - float(alert.get("last_seen", now)) > 2.0:
                     self.line_wrong_way_alerts.pop(event_key, None)
             for name, counter in self.line_counters.items():
-                crossed_in, crossed_out = counter.trigger(tracked)
+                line_tracks = tracked
+                allowed = self.count_line_classes.get(name)
+                if allowed is not None:
+                    if not allowed or tracked.class_id is None:
+                        continue
+                    class_ids = [
+                        class_id for class_id, class_name in predictions.names.items()
+                        if canonical_class_name(class_name) in allowed
+                    ]
+                    line_tracks = tracked[np.isin(tracked.class_id, class_ids)]
+                crossed_in, crossed_out = counter.trigger(line_tracks)
                 expected_direction = self.count_line_directions.get(name, "in")
                 checks_direction = name in self.wrong_way_lines
                 if not self.is_live_source():
                     for direction, mask in (("in", crossed_in), ("out", crossed_out)):
                         for detection_index in np.flatnonzero(mask):
                             vehicle_class = (
-                                canonical_class_name(predictions.names[int(tracked.class_id[detection_index])])
-                                if tracked.class_id is not None else "unknown"
+                                canonical_class_name(predictions.names[int(line_tracks.class_id[detection_index])])
+                                if line_tracks.class_id is not None else "unknown"
                             )
                             self.report_line_passages.append({
                                 "line": name,
                                 "vehicle_class": vehicle_class,
-                                "track_id": int(tracked.tracker_id[detection_index])
-                                if tracked.tracker_id is not None else None,
+                                "track_id": int(line_tracks.tracker_id[detection_index])
+                                if line_tracks.tracker_id is not None else None,
                                 "direction": direction,
                                 "elapsed_seconds": (self.index - 1) / self.fps,
                                 "wrong_way": checks_direction and direction != expected_direction,
@@ -2397,12 +2429,12 @@ class Demo(ctk.CTk):
                     continue
                 wrong_way_mask = crossed_out if expected_direction == "in" else crossed_in
                 for detection_index in np.flatnonzero(wrong_way_mask):
-                    if tracked.tracker_id is None or tracked.class_id is None:
+                    if line_tracks.tracker_id is None or line_tracks.class_id is None:
                         continue
-                    track_id = int(tracked.tracker_id[detection_index])
+                    track_id = int(line_tracks.tracker_id[detection_index])
                     if track_id < 0:
                         continue
-                    class_name = str(predictions.names[int(tracked.class_id[detection_index])]).lower().strip()
+                    class_name = str(predictions.names[int(line_tracks.class_id[detection_index])]).lower().strip()
                     class_name = {"camion": "truck", "motorbike": "motorcycle", "moto": "motorcycle", "men": "person"}.get(class_name, class_name)
                     event_key = f"wrong-way:{name}:{track_id}"
                     previous_event = self.line_wrong_way_alerts.get(event_key, {})
@@ -2411,7 +2443,7 @@ class Demo(ctk.CTk):
                         "track_id": track_id,
                         "class": class_name,
                         "seconds": 0.0,
-                        "box": tracked.xyxy[detection_index].tolist(),
+                        "box": line_tracks.xyxy[detection_index].tolist(),
                         "zone": name,
                         "line": name,
                         "type": "SENS INVERSE",
@@ -2616,7 +2648,7 @@ class Demo(ctk.CTk):
                 and time.monotonic() - self.last_stop_capture_monotonic >= 1.0
             )
             telegram_due = self.due_telegram_alerts()
-            if self.person_blur_by_source.get(str(self.source), False) and detected.class_id is not None and len(detected):
+            if self.person_blur_by_source.get(str(self.source), True) and detected.class_id is not None and len(detected):
                 person_mask = np.asarray([
                     canonical_class_name(predictions.names[int(class_id)]) == "person"
                     for class_id in detected.class_id
@@ -3273,13 +3305,28 @@ class Demo(ctk.CTk):
         )
         color_hex = self.class_annotation_colors.get(class_name, color_hex)
         badge_color = tuple(int(color_hex[index:index + 2], 16) for index in (5, 3, 1))
-        cv2.rectangle(image, (x + radius, y), (right - radius, bottom), badge_color, -1)
-        cv2.rectangle(image, (x, y + radius), (right, bottom - radius), badge_color, -1)
-        for cx in (x + radius, right - radius):
-            for cy in (y + radius, bottom - radius):
-                cv2.circle(image, (cx, cy), radius, badge_color, -1, cv2.LINE_AA)
+        self.draw_badge_background(image, x, y, right, bottom, radius, badge_color)
         cv2.putText(image, label, (x + pad_x, y + pad_y + text_h),
                     font, scale, (255, 255, 255), 1, cv2.LINE_AA)
+
+    @staticmethod
+    def draw_badge_background(image, left, top, right, bottom, radius, color):
+        radius = min(radius, (right - left) // 2, (bottom - top) // 2)
+        cv2.rectangle(image, (left + radius, top), (right - radius, bottom), color, -1)
+        cv2.rectangle(image, (left, top + radius), (right, bottom - radius), color, -1)
+        if radius > 0:
+            for x in (left + radius, right - radius):
+                for y in (top + radius, bottom - radius):
+                    cv2.circle(image, (x, y), radius, color, -1, cv2.LINE_AA)
+
+    def draw_count_line_endpoints(
+        self, image: np.ndarray, start: tuple[int, int], end: tuple[int, int],
+        color: tuple[int, int, int],
+    ) -> None:
+        radius = max(10, (self.count_line_stroke + 1) // 2 + 7)
+        for center in (start, end):
+            cv2.circle(image, center, radius, (255, 255, 255), -1, cv2.LINE_AA)
+            cv2.circle(image, center, radius, color, 2, cv2.LINE_AA)
 
     def draw_line_counts(self, image, name, counter):
         start, end = np.asarray(self.count_lines[name], dtype=float)
@@ -3293,26 +3340,32 @@ class Demo(ctk.CTk):
         color_hex = self._accent_hex() if hasattr(self, "_accent_hex") else TRAFFIC_GREEN
         color = tuple(int(color_hex[index:index + 2], 16) for index in (5, 3, 1))
         point = lambda xy: tuple(map(int, np.rint(xy)))
-        cv2.line(image, point(start), point(end), color, 3, cv2.LINE_AA)
+        cv2.line(image, point(start), point(end), color, self.count_line_stroke, cv2.LINE_AA)
+        self.draw_count_line_endpoints(image, point(start), point(end), color)
         direction = 1 if self.count_line_directions.get(name, "in") == "in" else -1
         arrow_center = start + delta * 0.25
         cv2.arrowedLine(image, point(arrow_center - direction * normal * 12),
                         point(arrow_center + direction * normal * 12), color, 2, cv2.LINE_AA, tipLength=0.35)
         font = cv2.FONT_HERSHEY_SIMPLEX
-        scale = min(0.78, max(0.45, image.shape[1] / 2200))
-        padding = 4
+        ratio = self.line_count_size_percent / 100
+        styled = self.line_count_label_style
+        scale = (min(0.72, max(0.44, image.shape[1] / 2300)) if styled
+                 else min(0.78, max(0.45, image.shape[1] / 2200))) * ratio
+        pad_x, pad_y = round((7 if styled else 4) * ratio), round(4 * ratio)
+        thickness = self.line_count_thickness
         for sign, label in ((1, f"IN {counter.in_count}"), (-1, f"OUT {counter.out_count}")):
-            (width, height), baseline = cv2.getTextSize(label, font, scale, 2)
-            half_w = width / 2 + padding
-            half_h = (height + baseline) / 2 + padding
-            gap = abs(normal[0]) * half_w + abs(normal[1]) * half_h + 5
+            (width, height), baseline = cv2.getTextSize(label, font, scale, thickness)
+            half_w = width / 2 + pad_x
+            half_h = (height + baseline) / 2 + pad_y
+            gap = abs(normal[0]) * half_w + abs(normal[1]) * half_h + max(5, self.count_line_stroke / 2 + 2)
             x, y = midpoint + sign * gap * normal
-            left = max(0, min(image.shape[1] - width - 2 * padding, round(x - half_w)))
-            top = max(0, min(image.shape[0] - height - baseline - 2 * padding, round(y - half_h)))
-            cv2.rectangle(image, (left, top), (left + width + 2 * padding, top + height + baseline + 2 * padding),
-                          (250, 250, 250), -1)
-            cv2.putText(image, label, (left + padding, top + height + padding),
-                        font, scale, (15, 15, 15), 2, cv2.LINE_AA)
+            badge_width, badge_height = width + 2 * pad_x, height + baseline + 2 * pad_y
+            left = max(0, min(image.shape[1] - badge_width, round(x - half_w)))
+            top = max(0, min(image.shape[0] - badge_height, round(y - half_h)))
+            self.draw_badge_background(image, left, top, left + badge_width - 1, top + badge_height - 1,
+                                       round(6 * ratio) if styled else 0, color if styled else (250, 250, 250))
+            cv2.putText(image, label, (left + pad_x, top + height + pad_y),
+                        font, scale, (0, 0, 0) if styled else (15, 15, 15), thickness, cv2.LINE_AA)
 
     def render_zones(self, image):
         for name, points in self.custom_zones.items():
@@ -3325,7 +3378,9 @@ class Demo(ctk.CTk):
             cv2.putText(image, name, (max(5, x - 30), max(22, y)), cv2.FONT_HERSHEY_SIMPLEX, 0.68, (80, 230, 80), 2, cv2.LINE_AA)
         for name, points in self.count_lines.items():
             start, end = np.asarray(points, dtype=int)
-            cv2.line(image, tuple(start), tuple(end), (255, 255, 255), 3, cv2.LINE_AA)
+            color = tuple(int(TRAFFIC_GREEN[i:i + 2], 16) for i in (5, 3, 1))
+            cv2.line(image, tuple(start), tuple(end), color, self.count_line_stroke, cv2.LINE_AA)
+            self.draw_count_line_endpoints(image, tuple(start), tuple(end), color)
         for d in DIRECTIONS:
             for role in ("in","out"):
                 points = self.zones[d][role]

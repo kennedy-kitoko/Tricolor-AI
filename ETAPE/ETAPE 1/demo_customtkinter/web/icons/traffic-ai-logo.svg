@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="160 215 704 1072" role="img" aria-labelledby="title">
+  <title id="title">Traffic AI</title>
+  <path fill="#09c400" d="M177 236h242v60H243v241h-66zm435 0h236v301h-66V296H612zM177 968h66v236h176v63H177zm605 0h66v299H609v-63h173z"/>
+  <circle cx="512" cy="450" r="126" fill="#f90000"/>
+  <circle cx="512" cy="760" r="128" fill="#ffe500"/>
+  <circle cx="512" cy="1059" r="127" fill="#09c400"/>
+</svg>

@@ -71,6 +71,7 @@ class ZoneProfile(BaseModel):
     forbidden_thresholds: dict[str, float] = Field(default_factory=dict)
     count_lines: dict[str, tuple[tuple[float, float], tuple[float, float]]] = Field(default_factory=dict)
     count_line_directions: dict[str, Literal["in", "out"]] = Field(default_factory=dict)
+    count_line_classes: dict[str, set[Literal["car", "truck", "motorcycle", "person", "bus"]]] = Field(default_factory=dict)
     wrong_way_lines: set[str] = Field(default_factory=set)
     speed_calibration: SpeedCalibration | None = None
     source_name: str | None = Field(default=None, max_length=240)
@@ -109,6 +110,8 @@ class ZoneProfile(BaseModel):
             raise ValueError("Chaque ligne nommée doit avoir un nom et deux points.")
         if set(self.count_line_directions) - set(self.count_lines):
             raise ValueError("Le sens attendu référence une ligne absente du profil.")
+        if set(self.count_line_classes) - set(self.count_lines):
+            raise ValueError("Le filtre de classes référence une ligne absente.")
         if self.wrong_way_lines - set(self.count_lines):
             raise ValueError("L’alerte de sens inverse référence une ligne absente du profil.")
         if any(not name.strip() or not math.isfinite(seconds) or seconds <= 0
@@ -144,19 +147,23 @@ class AdaptiveConfig(BaseModel):
     stationary_alert_delay: float = Field(default=6.0, ge=1.0, le=3600.0)
     camera_stop_alerts_enabled: bool = False
     camera_location: str = Field(default="", max_length=160)
-    confidence_threshold: float = Field(default=0.15, ge=0.01, le=1.0)
+    confidence_threshold: float = Field(default=0.31, ge=0.01, le=1.0)
     selected_classes: list[str] = Field(default_factory=lambda: ["car", "truck", "motorcycle", "person", "bus"])
     annotation_style: str = "Actuelle"
-    label_size_percent: int = Field(default=100, ge=50, le=200)
-    marker_size_percent: int = Field(default=100, ge=50, le=200)
-    marker_glow_enabled: bool = False
-    marker_glow_percent: int = Field(default=45, ge=0, le=100)
+    label_size_percent: int = Field(default=70, ge=50, le=200)
+    marker_size_percent: int = Field(default=50, ge=50, le=200)
+    marker_glow_enabled: bool = True
+    marker_glow_percent: int = Field(default=100, ge=0, le=100)
+    line_count_size_percent: int = Field(default=90, ge=50, le=200)
+    line_count_label_style: bool = True
+    line_count_thickness: int = Field(default=2, ge=1, le=6)
+    count_line_stroke: int = Field(default=2, ge=1, le=12)
     annotation_red: bool = False
     annotation_palette: Literal["vert", "rouge", "violet", "jaune", "bleu"] | None = None
     show_detection_labels: bool = True
     show_traces: bool = True
     show_speed_labels: bool = False
-    crop_click_enabled: bool = False
+    crop_click_enabled: bool = True
     person_blur_by_source: dict[str, bool] = Field(default_factory=dict)
 
     @model_validator(mode="after")

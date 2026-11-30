@@ -44,6 +44,10 @@ class ControlPayload(APIContract):
     marker_size_percent: int | None = Field(default=None, ge=50, le=200)
     marker_glow_enabled: bool | None = None
     marker_glow_percent: int | None = Field(default=None, ge=0, le=100)
+    line_count_size_percent: int | None = Field(default=None, ge=50, le=200)
+    line_count_label_style: bool | None = None
+    line_count_thickness: int | None = Field(default=None, ge=1, le=6)
+    count_line_stroke: int | None = Field(default=None, ge=1, le=12)
     annotation_red: bool | None = None
     annotation_palette: Literal["vert", "rouge", "violet", "jaune", "bleu"] | None = None
     labels: bool | None = None

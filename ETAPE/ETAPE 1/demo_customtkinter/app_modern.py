@@ -1477,6 +1477,7 @@ class ModernDemo(Demo):
             self.forbidden_zone_names.discard(key)
         elif kind == "line":
             self.count_lines.pop(key, None)
+            self.count_line_classes.pop(key, None)
             self.count_line_directions.pop(key, None)
             self.wrong_way_lines.discard(key)
             self.line_counters.pop(key, None)
@@ -1540,6 +1541,8 @@ class ModernDemo(Demo):
             self._selected_zone_original = new_name
         else:
             self.count_lines[new_name] = self.count_lines.pop(old_name)
+            if old_name in self.count_line_classes:
+                self.count_line_classes[new_name] = self.count_line_classes.pop(old_name)
             self.count_line_directions[new_name] = self.count_line_directions.pop(old_name, "in")
             if old_name in self.wrong_way_lines:
                 self.wrong_way_lines.discard(old_name)
@@ -1576,6 +1579,7 @@ class ModernDemo(Demo):
             self.zone_class_title.set("Classes ZN · suivies")
             self.named_zone_enabled.set(False)
         self.count_lines.clear()
+        self.count_line_classes.clear()
         self.count_line_directions.clear()
         self.wrong_way_lines.clear()
         self.line_wrong_way_enabled.set(False)
@@ -1912,7 +1916,8 @@ class ModernDemo(Demo):
                         0.68, zone_color, 2, cv2.LINE_AA)
         for name, points in self.count_lines.items():
             p1, p2 = np.asarray(points, dtype=int)
-            backend.cv2.line(image, tuple(p1), tuple(p2), bgr_accent, 3, backend.cv2.LINE_AA)
+            backend.cv2.line(image, tuple(p1), tuple(p2), bgr_accent, self.count_line_stroke, backend.cv2.LINE_AA)
+            self.draw_count_line_endpoints(image, tuple(p1), tuple(p2), bgr_accent)
             label_x, label_y = int(p1[0]) + 8, max(20, int(p1[1]) - 9)
             line_label = f"{name} {self.count_line_directions.get(name, 'in').upper()}"
             backend.cv2.putText(image, line_label, (label_x, label_y), backend.cv2.FONT_HERSHEY_SIMPLEX,

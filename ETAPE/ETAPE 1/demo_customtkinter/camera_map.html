@@ -49,9 +49,15 @@
         <h2 id="form-title">Enregistrer un point caméra</h2>
         <form id="camera-form">
           <input name="id" type="hidden">
+          <input name="place" type="hidden">
           <input name="name" required maxlength="80" placeholder="Nom · ex. Avenue Kasavubu">
           <input name="source" id="camera-source" maxlength="400" placeholder="Source vidéo / caméra (facultatif)">
           <select id="source-options" aria-label="Choisir une vidéo importée"><option value="">Choisir une vidéo importée…</option></select>
+          <label for="camera-profile">Profil de zones</label>
+          <select name="profile" id="camera-profile">
+            <option value="">Profil associé automatiquement</option>
+            <option value="Sans zones">Sans zones</option>
+          </select>
           <div class="form-grid"><input name="latitude" type="number" step="any" min="-90" max="90" required placeholder="Latitude"><input name="longitude" type="number" step="any" min="-180" max="180" required placeholder="Longitude"></div>
           <div class="actions"><button class="button primary" id="form-submit" type="submit">Enregistrer le point</button><button class="button" id="cancel-camera-edit" type="button">Annuler</button></div>
           <small>Les points sont enregistrés localement dans le conteneur. Une seule caméra traite actuellement un flux à la fois.</small>
@@ -61,6 +67,7 @@
   </main>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+  <script src="/web/profile-source.js"></script>
   <script>
     const map=L.map('map',{zoomControl:true}).setView([-4.325,15.322],12);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);
@@ -69,7 +76,34 @@
     const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const counts=obj=>Object.entries(obj||{}).filter(([,v])=>Number(v)>0).map(([k,v])=>`${esc(k)} ${v}`).join(' · ')||'aucun';
     const cameraSvg='<svg class="camera-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7.5h3l1.6-2h6.8l1.6 2h3A2 2 0 0 1 22 9.5v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z" fill="currentColor"/><circle cx="12" cy="13.5" r="4" fill="#17300b"/><circle cx="12" cy="13.5" r="2.2" fill="#d9ffad"/></svg>';
-    async function loadSourceOptions(){try{const response=await fetch('/api/state',{cache:'no-store'}),data=await response.json(),select=document.getElementById('source-options');for(const name of data.video_options||[]){if([...select.options].some(option=>option.value===name))continue;const option=document.createElement('option');option.value=name;option.textContent=name;select.append(option)}select.onchange=()=>{if(select.value)document.getElementById('camera-source').value=select.value}}catch{}}
+    let availableProfiles=null;
+    function filterCameraProfiles(selected=document.getElementById('camera-profile').value){
+      const profiles=document.getElementById('camera-profile');
+      const source=document.getElementById('camera-source').value.trim();
+      const names=availableProfiles===null
+        ? (selected && selected!=='Sans zones' ? [selected] : [])
+        : availableProfiles.filter(item=>source&&window.trafficProfileSource.profileMatchesSource(item.source_name,source)).map(item=>item.name);
+      profiles.replaceChildren(new Option('Profil associé automatiquement',''),new Option('Sans zones','Sans zones'),...names.map(name=>new Option(name,name)));
+      profiles.value=[...profiles.options].some(option=>option.value===selected)?selected:'';
+    }
+    async function loadSourceOptions(){
+      const select=document.getElementById('source-options');
+      const source=document.getElementById('camera-source');
+      select.onchange=()=>{if(select.value){source.value=select.value;filterCameraProfiles()}};
+      source.addEventListener('input',()=>filterCameraProfiles());
+      try{
+        const [stateResponse,assetsResponse]=await Promise.all([
+          fetch('/api/state',{cache:'no-store'}),fetch('/api/assets',{cache:'no-store'})
+        ]);
+        if(!stateResponse.ok||!assetsResponse.ok)throw new Error('Liste des sources ou des profils indisponible.');
+        const [state,assets]=await Promise.all([stateResponse.json(),assetsResponse.json()]);
+        for(const name of state.video_options||[])select.add(new Option(name,name));
+        const available=new Set(state.zone_options||[]);
+        availableProfiles=(assets.profiles||[]).filter(item=>available.has(item.name));
+        if([...select.options].some(option=>option.value===source.value))select.value=source.value;
+        filterCameraProfiles();
+      }catch(error){document.getElementById('notice').textContent=error.message}
+    }
     function sameSource(left,right){
       if(!left||!right)return false;
       if(left===right)return true;
@@ -222,11 +256,11 @@
       const detail=document.getElementById('active-detail');detail.innerHTML=active?`<div class="rule"></div><div class="online"><b>${active.active?'● TRAITEMENT EN COURS':'● SOURCE CHARGÉE'}</b></div><div class="kv"><span>Source</span><b>${esc(active.camera)}</b><span>Véhicules caméra</span><b>${active.vehicles??0} / ${vehicleThreshold}</b><span>Objets, personnes incluses</span><b>${active.objects??active.vehicles??0}</b><span>Classes</span><b>${counts(active.classes)}</b><span>Arrêts confirmés</span><b>${active.stops??0}</b><span>Zones interdites</span><b>${active.forbidden_alerts??0}</b><span>Sens inverses</span><b>${active.wrong_way_alerts??0}</b></div><small>La chaleur compare le nombre de véhicules dans l’image entière au seuil de la caméra active. Les pictogrammes indiquent les alertes et les saturations de zone.</small>`:'<p class="muted">Lancez une source dans Tkinter pour afficher sa frame et ses métriques ici.</p>';
     }
     async function refresh(){try{const response=await fetch('/api/cameras',{cache:'no-store'});render(await response.json());document.getElementById('notice').textContent='Données actualisées · '+new Date().toLocaleTimeString('fr-FR')}catch(e){document.getElementById('notice').textContent='Le service local de caméras est inaccessible.'}}
-    function openCameraForm(camera=null){const form=document.getElementById('form-card');const editor=document.getElementById('camera-form');editor.reset();editor.elements.id.value=camera?.id||'';editor.elements.name.value=camera?.name||'';editor.elements.source.value=camera?.source||'';document.getElementById('source-options').value=[...document.getElementById('source-options').options].some(option=>option.value===camera?.source)?camera?.source||'':'';editor.elements.latitude.value=camera?.latitude??'';editor.elements.longitude.value=camera?.longitude??'';document.getElementById('form-title').textContent=camera?'Modifier la caméra':'Enregistrer un point caméra';document.getElementById('form-submit').textContent=camera?'Enregistrer les modifications':'Enregistrer le point';form.hidden=false;form.scrollIntoView({behavior:'smooth',block:'nearest'});if(!camera)editor.elements.name.focus()}
+    function openCameraForm(camera=null){const form=document.getElementById('form-card');const editor=document.getElementById('camera-form');editor.reset();editor.elements.id.value=camera?.id||'';editor.elements.name.value=camera?.name||'';editor.elements.place.value=camera?.place||'';editor.elements.source.value=camera?.source||'';filterCameraProfiles(camera?.profile||'');document.getElementById('source-options').value=[...document.getElementById('source-options').options].some(option=>option.value===camera?.source)?camera?.source||'':'';editor.elements.latitude.value=camera?.latitude??'';editor.elements.longitude.value=camera?.longitude??'';document.getElementById('form-title').textContent=camera?'Modifier la caméra':'Enregistrer un point caméra';document.getElementById('form-submit').textContent=camera?'Enregistrer les modifications':'Enregistrer le point';form.hidden=false;form.scrollIntoView({behavior:'smooth',block:'nearest'});if(!camera)editor.elements.name.focus()}
     document.getElementById('new-camera').onclick=()=>openCameraForm();
     document.getElementById('cancel-camera-edit').onclick=()=>{document.getElementById('form-card').hidden=true;document.getElementById('camera-form').reset()};
     map.on('click',event=>{openCameraForm();const editor=document.getElementById('camera-form');editor.elements.latitude.value=event.latlng.lat.toFixed(6);editor.elements.longitude.value=event.latlng.lng.toFixed(6);editor.elements.name.focus();document.getElementById('notice').textContent='Coordonnées du point sélectionné sur la carte.'});
-    document.getElementById('camera-form').onsubmit=async event=>{event.preventDefault();const form=new FormData(event.currentTarget);const payload=Object.fromEntries(form.entries());payload.latitude=Number(payload.latitude);payload.longitude=Number(payload.longitude);const editing=Boolean(payload.id);try{const response=await fetch('/api/cameras',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const result=await response.json();if(!response.ok)throw new Error(result.error||'Enregistrement impossible');event.currentTarget.reset();document.getElementById('form-card').hidden=true;document.getElementById('notice').textContent=editing?'Emplacement de la caméra mis à jour.':'Caméra enregistrée.';await refresh();map.setView([payload.latitude,payload.longitude],16,{animate:true})}catch(error){document.getElementById('notice').textContent=error.message}};
+    document.getElementById('camera-form').onsubmit=async event=>{event.preventDefault();const editor=event.currentTarget;const form=new FormData(editor);const payload=Object.fromEntries(form.entries());payload.latitude=Number(payload.latitude);payload.longitude=Number(payload.longitude);const editing=Boolean(payload.id);try{const response=await fetch('/api/cameras',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const result=await response.json();if(!response.ok)throw new Error(result.detail||result.error||'Enregistrement impossible');editor.reset();document.getElementById('form-card').hidden=true;document.getElementById('notice').textContent=editing?'Emplacement de la caméra mis à jour.':'Caméra enregistrée.';await refresh();map.setView([payload.latitude,payload.longitude],16,{animate:true})}catch(error){document.getElementById('notice').textContent=error.message}};
     document.addEventListener('click',async event=>{const select=event.target.closest('[data-select-camera]');if(select){try{select.disabled=true;const response=await fetch('/api/cameras/'+encodeURIComponent(select.dataset.selectCamera)+'/select',{method:'POST'});const result=await response.json();if(!response.ok)throw new Error(result.detail||result.error||'Chargement impossible');document.getElementById('notice').textContent=`${result.source} chargé · ${result.profile} · ${result.location}`;window.top.location.href='/#live'}catch(error){select.disabled=false;document.getElementById('notice').textContent=error.message}return}const edit=event.target.closest('[data-edit-camera]');if(edit){const camera=cameraRegistry.get(edit.dataset.editCamera);if(camera)openCameraForm(camera);return}const button=event.target.closest('[data-delete-camera]');if(!button)return;const id=button.dataset.deleteCamera;if(!confirm('Supprimer cette caméra enregistrée de la carte ?'))return;try{const response=await fetch('/api/cameras?id='+encodeURIComponent(id),{method:'DELETE'});const result=await response.json();if(!response.ok)throw new Error(result.error||'Suppression impossible');const marker=markers.get(id);if(marker)map.removeLayer(marker);markers.delete(id);document.getElementById('notice').textContent='Caméra supprimée de la carte.';await refresh()}catch(error){document.getElementById('notice').textContent=error.message}});
     loadSourceOptions();refresh();setInterval(refresh,1500);
   </script>

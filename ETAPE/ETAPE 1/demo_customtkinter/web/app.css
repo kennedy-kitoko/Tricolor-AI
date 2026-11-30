@@ -148,3 +148,7 @@ body[data-accent="yellow"] .pulse,body[data-accent="yellow"] .live-tag i{box-sha
 #view-live .toolbar input[type="range"]::-moz-range-thumb {width:14px;height:14px;border:2px solid var(--green);border-radius:50%;background:#f5fff0}
 #view-live .toolbar input[type="range"]:focus-visible {outline:2px solid var(--green);outline-offset:2px;border-radius:5px}
 #view-live .toolbar output {min-width:5ch;text-align:right;font-variant-numeric:tabular-nums;color:var(--text)}
+
+.traffic-brand-logo{width:36px;height:43px;object-fit:contain;flex:none}
+
+#apply-zone-settings[hidden] { display: none; }

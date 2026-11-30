@@ -101,6 +101,7 @@ def current_profile() -> dict[str, Any]:
         "forbidden_distance_px": ui.forbidden_distance_px,
         "count_lines": ui.count_lines,
         "count_line_directions": ui.count_line_directions,
+        "count_line_classes": {name: sorted(values) for name, values in ui.count_line_classes.items() if name in ui.count_lines},
         "wrong_way_lines": sorted(ui.wrong_way_lines),
         "speed_calibration": ui.speed_calibration or None,
     }
@@ -224,6 +225,10 @@ def state_snapshot() -> dict[str, Any]:
         "marker_size_percent": ui.marker_size_percent,
         "marker_glow_enabled": ui.marker_glow_enabled,
         "marker_glow_percent": ui.marker_glow_percent,
+        "line_count_size_percent": ui.line_count_size_percent,
+        "line_count_label_style": ui.line_count_label_style,
+        "line_count_thickness": ui.line_count_thickness,
+        "count_line_stroke": ui.count_line_stroke,
         "annotation_red": bool(ui.annotation_red.get()),
         "annotation_palette": ui.annotation_palette.get(),
         "labels": bool(ui.show_detection_labels.get()) if getattr(ui, "show_detection_labels", None) else True,
@@ -231,7 +236,7 @@ def state_snapshot() -> dict[str, Any]:
         "speed_labels": bool(ui.show_speed_labels.get()),
         "speed_calibrated": ui.speed_transform is not None,
         "crop_click": bool(ui.crop_click_enabled.get()),
-        "person_blur": ui.person_blur_by_source.get(str(ui.source), False),
+        "person_blur": bool(ui.source) and ui.person_blur_by_source.get(str(ui.source), True),
         "adaptive": config.model_dump(),
         "location": ui.camera_location_var.get(),
         "latitude": ui.map_lat_var.get(),
@@ -571,6 +576,14 @@ async def control(request: ControlRequest):
                     var.set(bool(values[key]))
             if "label_size_percent" in values:
                 ui.label_size_percent = values["label_size_percent"]
+            if "line_count_size_percent" in values:
+                ui.line_count_size_percent = values["line_count_size_percent"]
+            if "count_line_stroke" in values:
+                ui.count_line_stroke = values["count_line_stroke"]
+            if "line_count_thickness" in values:
+                ui.line_count_thickness = values["line_count_thickness"]
+            if "line_count_label_style" in values:
+                ui.line_count_label_style = values["line_count_label_style"]
             if "marker_glow_enabled" in values:
                 ui.marker_glow_enabled = values["marker_glow_enabled"]
             if "marker_glow_percent" in values:
@@ -822,6 +835,16 @@ def cameras_read():
     return {"cameras": cameras, "active": active, "camera_vehicle_threshold": threshold or None}
 
 
+def camera_profile_path(profile_name: str) -> Path:
+    if Path(profile_name).name != profile_name or Path(profile_name).suffix.lower() != ".json":
+        raise ValueError("Choisissez un profil de zones JSON.")
+    path = (ZONE_DIR / profile_name).resolve()
+    if path.parent != ZONE_DIR.resolve() or not path.is_file():
+        raise ValueError(f"Le profil « {profile_name} » est introuvable. Choisissez un autre profil.")
+    ZoneProfile.model_validate_json(path.read_text(encoding="utf-8"))
+    return path
+
+
 @app.post("/api/cameras")
 async def cameras_write(item: dict[str, Any]):
     try:
@@ -838,12 +861,19 @@ async def cameras_write(item: dict[str, Any]):
             cameras = []
         camera = {"id": camera_id, "name": name, "source": source, "latitude": latitude, "longitude": longitude, "place": str(item.get("place", "")).strip()[:160]}
         cameras = [entry for entry in cameras if str(entry.get("id")) != camera_id]
+        profile_name = str(item.get("profile") or "").strip()
+        if profile_name:
+            if profile_name != NO_ZONES:
+                if not source:
+                    raise ValueError("Associez une source avant de choisir son profil de zones.")
+                camera_profile_path(profile_name)
+            camera["profile"] = profile_name
         cameras.append(camera)
         temp = CAMERAS_PATH.with_suffix(".tmp")
         temp.write_text(json.dumps(cameras, ensure_ascii=False, indent=2), encoding="utf-8")
         temp.replace(CAMERAS_PATH)
         return {"ok": True, "camera": camera}
-    except (ValueError, KeyError) as exc:
+    except (ValueError, KeyError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
 
@@ -864,15 +894,26 @@ def cameras_delete(id: str):
 
 @app.post("/api/cameras/{camera_id}/select")
 async def select_map_camera(camera_id: str):
-    """Load a map camera's assigned source and bind its coordinates for alerts."""
+    """Start the selected source with its saved zone profile and alert location."""
     if camera_id == "__active__":
         def active_selection():
             assert ui is not None
+            if not ui.running:
+                if ui.cap is None:
+                    raise ValueError("Chargez d’abord une vidéo ou une caméra.")
+                if ui.model is None and not torch.cuda.is_available():
+                    raise ValueError("CUDA n’est pas disponible dans le conteneur.")
+                ui.start()
+                if not ui.running:
+                    raise ValueError(ui.status.get())
             return {"ok": True, "camera": ui.camera_location_var.get(),
                     "source": Path(str(ui.source or "")).name,
                     "profile": getattr(ui, "_last_loaded_profile", None) or NO_ZONES,
                     "location": ui.camera_location_var.get()}
-        return await asyncio.to_thread(on_ui_thread, active_selection)
+        try:
+            return await asyncio.to_thread(on_ui_thread, active_selection)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
     try:
         cameras = json.loads(CAMERAS_PATH.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -895,31 +936,48 @@ async def select_map_camera(camera_id: str):
             raise HTTPException(404, "La vidéo associée est introuvable parmi les médias importés.")
         resolved = str(resolved_path)
     source_name = Path(source).name
-    source_stem = Path(source_name).stem.casefold()
-    matching_profiles = []
-    for profile_path in sorted(ZONE_DIR.glob("*.json")):
+    saved_profile = camera.get("profile")
+    if saved_profile == NO_ZONES:
+        profile_path = None
+    elif saved_profile:
         try:
-            profile_data = json.loads(profile_path.read_text(encoding="utf-8"))
-            ZoneProfile.model_validate(profile_data)
-        except (OSError, json.JSONDecodeError):
-            continue
-        except Exception:
-            continue
-        associated = Path(str(profile_data.get("source_name") or profile_path.stem.removeprefix("zones_") + Path(source_name).suffix)).name
-        if Path(associated).stem.casefold() == source_stem or profile_path.stem.casefold() == f"zones_{source_stem}":
-            matching_profiles.append(profile_path)
-    exact = next((path for path in matching_profiles if path.stem.casefold() == f"zones_{source_stem}"), None)
-    profile_path = exact or (matching_profiles[0] if matching_profiles else None)
+            profile_path = camera_profile_path(saved_profile)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+    else:
+        source_stem = Path(source_name).stem.casefold()
+        matching_profiles = []
+        for profile_path in sorted(ZONE_DIR.glob("*.json")):
+            try:
+                profile_data = json.loads(profile_path.read_text(encoding="utf-8"))
+                ZoneProfile.model_validate(profile_data)
+            except (OSError, json.JSONDecodeError):
+                continue
+            except Exception:
+                continue
+            associated = Path(str(profile_data.get("source_name") or profile_path.stem.removeprefix("zones_") + Path(source_name).suffix)).name
+            if Path(associated).stem.casefold() == source_stem or profile_path.stem.casefold() == f"zones_{source_stem}":
+                matching_profiles.append(profile_path)
+        exact = next((path for path in matching_profiles if path.stem.casefold() == f"zones_{source_stem}"), None)
+        profile_path = exact or (matching_profiles[0] if matching_profiles else None)
 
     def apply_selection():
         assert ui is not None
+        if ui.model is None and not torch.cuda.is_available():
+            raise ValueError("CUDA n’est pas disponible dans le conteneur.")
+        previous_capture = ui.cap
         ui.load_video(resolved, str(profile_path) if profile_path else "")
-        if ui.cap is None or ui.frame is None:
+        if ui.cap is previous_capture or ui.cap is None or ui.frame is None:
             raise ValueError(f"Impossible d’ouvrir la source associée « {source_name} ».")
+        if profile_path and getattr(ui, "_last_loaded_profile", None) != profile_path.name:
+            raise ValueError(f"Impossible d’appliquer le profil « {profile_path.name} ».")
         ui.camera_location_var.set(str(camera.get("place") or camera.get("name") or "")[:160])
         ui.map_lat_var.set(f"{float(camera['latitude']):.6f}")
         ui.map_lon_var.set(f"{float(camera['longitude']):.6f}")
         ui._save_camera_location()
+        ui.start()
+        if not ui.running:
+            raise ValueError(ui.status.get())
         return {"ok": True, "camera": camera.get("name"), "source": source_name,
                 "profile": profile_path.name if profile_path else NO_ZONES,
                 "location": ui.camera_location_var.get()}
