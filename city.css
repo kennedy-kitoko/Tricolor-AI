@@ -1,6 +1,6 @@
 :root {
   color-scheme: light;
-  --ink:#171719; --muted:#54545b; --accent:#76b900; --section-mark:var(--accent);
+  --ink:#171719; --muted:#54545b; --accent:#76ff00; --section-mark:var(--accent);
   --line:#dedee2; --paper:#fff; --soft:#f5f5f6; --dark:#171719;
   font:16px/1.55 "Aptos", "Segoe UI", system-ui, sans-serif;
 }
