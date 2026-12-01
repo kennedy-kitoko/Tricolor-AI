@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#071824">
+  <meta name="description" content="Traffic AI : logiciel local de configuration boosté par l’IA, détection du trafic, alertes Telegram pour véhicules immobilisés et zones interdites, et coordination adaptative des feux.">
+  <meta property="og:title" content="Traffic AI — Des intersections qui observent, s'adaptent et communiquent">
+  <meta property="og:description" content="Logiciel Traffic AI boosté par l’IA : analyse vidéo, alertes Telegram et coordination adaptative du trafic, avec des données routières de la RDC.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="assets/traffic-ai-logo.svg?v=2" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="traffic-theme.css?v=city-hero-1">
+  <link rel="stylesheet" href="brand-logo.css">
+  <link rel="stylesheet" href="incident-animation.css">
+  <link rel="stylesheet" href="incident-timing.css">
+  <link rel="stylesheet" href="traffic-software.css">
+  <link rel="stylesheet" href="intersection-demo.css">
+  <title>Régulation adaptative · Traffic AI</title>
+</head>
+<body>
+  <a class="skip" href="#contenu">Aller au contenu</a>
+  <div class="top-strip"><span class="live-dot"></span> RECHERCHE & DÉVELOPPEMENT <span class="top-strip-sep">/</span> DONNÉES ROUTIÈRES RÉELLES DE LA RDC</div>
+  <header class="site-header" id="haut">
+    <div class="nav container">
+      <a class="brand" href="/" aria-label="Traffic AI, accueil">
+        <img src="assets/traffic-ai-logo.svg?v=2" alt="Logo Traffic AI : feu tricolore encadré" width="36" height="62">
+        <span class="brand-copy"><strong>Traffic <em>AI</em></strong><small>ROBOT-ROULAGE-AI</small></span>
+      </a>
+      <button class="menu-toggle" id="menuToggle" type="button" aria-expanded="false" aria-controls="mainNav" aria-label="Ouvrir le menu"><span></span><span></span><span></span></button>
+      <nav class="main-nav" id="mainNav" aria-label="Navigation principale">
+        <a href="/#applications">Accueil</a><a href="#probleme">Congestion</a><a href="#carrefour-camera">Carrefour</a><a href="#coordination">Coordination</a><a href="#traffic-protocol">Protocole</a>
+      </nav>
+      <a class="btn btn-small btn-mint nav-cta" href="https://platform.ultralytics.com/kennedy-kitoko/datasets/robot-roulage-ai" rel="noopener noreferrer" target="_blank">Explorer le dataset <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+
+  <main id="contenu">
+    <section class="city-hero" aria-labelledby="hero-title">
+      <div class="city-hero-media" aria-hidden="true">
+        <iframe id="city-hero-video" title="Démonstration vidéo Traffic AI" tabindex="-1"
+          data-src="https://www.youtube-nocookie.com/embed/HkGRbvqzhAk?autoplay=1&amp;mute=1&amp;loop=1&amp;playlist=HkGRbvqzhAk&amp;controls=0&amp;playsinline=1"
+          allow="autoplay; encrypted-media" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+      </div>
+      <div class="container city-hero-content">
+        <p class="city-hero-kicker">TRAFFIC AI · SMART CITY</p>
+        <h1 id="hero-title">Feux intelligents et carrefours coordonnés</h1>
+        <p class="city-hero-lead">Analysez la circulation, détectez les situations à risque et supervisez les caméras de la ville sur une même carte.</p>
+        <div class="city-hero-actions">
+          <a class="btn city-hero-primary" href="#demonstrations">Voir les démonstrations</a>
+          <a class="btn city-hero-secondary" href="#solution">Découvrir Traffic AI <span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+      <button class="city-hero-toggle" id="city-hero-toggle" type="button" hidden>Lire la vidéo de fond</button>
+    </section>
+
+    <section class="problem section" id="probleme" aria-labelledby="problem-title"><div class="container">
+      <div class="section-heading centered"><p class="kicker">01 / LE CONSTAT</p><h2 id="problem-title">Kinshasa ne manque pas de routes. <span>Elle a besoin de meilleures décisions.</span></h2><p>La congestion, les longues attentes et les mouvements de trafic déséquilibrés exposent les limites d'une régulation qui ne tient pas compte de la situation réelle.</p></div>
+      <div class="problem-grid">
+        <article class="photo-story"><div class="photo-wrap"><img src="assets/congestion.jpg" alt="Congestion routière dense à Kinshasa" loading="lazy"><span class="photo-label"><span class="live-dot red"></span> CONGESTION RÉELLE</span></div><div class="story-text"><h3>Des embouteillages qui se propagent</h3><p>Lorsqu'une intersection est saturée, l'effet se répercute sur les rues voisines. La priorité ne peut plus être décidée par un seul carrefour isolé.</p></div></article>
+        <article class="photo-story"><div class="photo-wrap"><img src="assets/robot-roulage.jpg" alt="Robot roulage installé en RDC, près de commerces" loading="lazy"><span class="photo-label">ROBOT ROULAGE / RDC</span></div><div class="story-text"><h3>Au-delà d'un feu tricolore en forme de robot</h3><p>Le défi est de passer de cycles fixes à une régulation appuyée sur l'observation du trafic et la coordination entre carrefours.</p></div></article>
+      </div>
+      <div class="problem-note"><div class="note-icon">!</div><p><strong>Défis que Traffic AI cherche à résoudre :</strong> disposer de caméras exploitables pour estimer la circulation, dépasser la logique des cycles fixes et permettre aux intersections de partager des informations. L'équipement réel de chaque robot devra être audité avant intégration.</p></div>
+    </div></section>
+
+    <section class="solution section" id="solution" aria-labelledby="solution-title"><div class="container">
+      <div class="section-heading row-between"><div><p class="kicker">02 / NOTRE RÉPONSE</p><h2 id="solution-title">Trois capacités. <span>Une ville coordonnée.</span></h2></div><p class="subtle max-w">Traffic AI est conçu comme une architecture complète de perception, de décision, de communication et de sécurité — pas seulement un détecteur d'objets.</p></div>
+      <div class="pillar-grid">
+        <article class="pillar"><span class="pillar-number">01</span><div class="pillar-icon">◎</div><h3>Observer.</h3><p>Des caméras et des modèles de vision estiment les véhicules, les arrivées, les files d'attente et l'occupation des voies.</p><div class="mini-visual visual-vision"><span class="detection-box a"></span><span class="detection-box b"></span><span class="detection-box c"></span><i>VISION / PERCEPTION</i></div></article>
+        <article class="pillar"><span class="pillar-number">02</span><div class="pillar-icon">⟲</div><h3>S'adapter.</h3><p>Le contrôleur choisit des autorisations de passage selon la situation observée, dans les limites des règles de sécurité.</p><div class="mini-visual visual-signal"><div class="traffic-signal"><span class="red-light"></span><span class="yellow-light"></span><span class="green-light"></span></div><div class="signal-wave"><i></i><i></i><i></i><i></i><i></i></div><small>DÉCISION ADAPTATIVE</small></div></article>
+        <article class="pillar"><span class="pillar-number">03</span><div class="pillar-icon">⌁</div><h3>Communiquer.</h3><p>Chaque carrefour tient compte des arrivées attendues et de la capacité des voies suivantes, pour éviter de déplacer l'embouteillage.</p><div class="mini-visual visual-network"><svg viewBox="0 0 290 115" aria-hidden="true"><path d="M45 60 L120 25 L197 75 L263 38 M120 25 L175 17 L263 38 M45 60 L125 100 L197 75"/><circle cx="45" cy="60" r="9"/><circle cx="120" cy="25" r="9"/><circle cx="197" cy="75" r="9"/><circle cx="263" cy="38" r="9"/><circle cx="125" cy="100" r="9"/><circle cx="175" cy="17" r="6"/></svg><i>RÉSEAU URBAIN</i></div></article>
+      </div>
+      <div class="architecture"><div class="architecture-title"><span class="small-pill">ARCHITECTURE PROPOSÉE</span><h3>De l'image à la décision</h3></div><div class="architecture-flow"><div><strong>01</strong><span>Caméras</span></div><b>→</b><div><strong>02</strong><span>YOLO + suivi</span></div><b>→</b><div><strong>03</strong><span>État du trafic</span></div><b>→</b><div><strong>04</strong><span>Décision sécurisée</span></div><b>→</b><div><strong>05</strong><span>Coordination</span></div></div><p>En cas de panne ou de perte de communication, un mode de fonctionnement local sûr doit être prévu et testé.</p></div>
+    </div></section>
+
+    <section class="intersection-demo section" id="carrefour-camera" aria-labelledby="intersection-title">
+      <div class="container">
+        <div class="section-heading row-between"><div><p class="kicker">PERCEPTION LOCALE / MESURE DES MOUVEMENTS</p><h2 id="intersection-title">Un carrefour vu par ses <span>quatre approches.</span></h2></div><p class="subtle max-w">Les caméras visualisent les voies d’entrée. Le suivi des véhicules et les lignes de sortie illustrent les flux qui quittent l’intersection.</p></div>
+        <div class="intersection-console">
+          <div class="intersection-screen">
+            <div class="intersection-screen-head"><span><i></i> CAMÉRAS CONNECTÉES <b>4 / 4</b></span><span>VUE DU DESSUS <em>· SIMULATION CONCEPTUELLE</em></span></div>
+            <svg class="intersection-map" viewBox="0 0 1000 650" role="img" aria-labelledby="junction-svg-title junction-svg-desc">
+              <title id="junction-svg-title">Quatre caméras surveillent les zones d’entrée et les lignes de sortie d’un carrefour</title><desc id="junction-svg-desc">Animation vue du dessus avec quatre zones d’entrée, des véhicules suivis et annotés, et quatre lignes de comptage aux sorties nord, sud, est et ouest.</desc>
+              <defs><linearGradient id="cam-cone" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#8cdb28" stop-opacity=".32"/><stop offset="1" stop-color="#8cdb28" stop-opacity=".015"/></linearGradient><pattern id="entry-hatch" width="12" height="12" patternTransform="rotate(45)" patternUnits="userSpaceOnUse"><line y2="12" stroke="#8cdb28" stroke-opacity=".22" stroke-width="3"/></pattern></defs>
+              <rect width="1000" height="650" fill="#090b0c"/>
+              <path d="M0 230H1000V420H0ZM405 0H595V650H405Z" fill="#282c2e" stroke="#4a4e50" stroke-width="2" fill-rule="evenodd"/>
+              <path d="M0 278H405M595 278H1000M0 372H405M595 372H1000M452 0V230M548 0V230M452 420V650M548 420V650" stroke="#fff" stroke-opacity=".55" stroke-width="3" stroke-dasharray="20 16"/>
+              <path d="M0 325H405M595 325H1000M500 0V230M500 420V650" stroke="#fff" stroke-opacity=".34" stroke-width="3"/>
+              <g stroke="#fff" stroke-opacity=".33" stroke-width="4"><path d="M405 214v32M595 214v32M405 404v32M595 404v32M389 230h32M579 230h32M389 420h32M579 420h32"/></g>
+              <g class="camera-field" fill="url(#cam-cone)"><path d="M305 145 425 245 445 300 365 278Z"/><path d="M695 145 575 245 555 300 635 278Z"/><path d="M305 505 425 405 445 350 365 372Z"/><path d="M695 505 575 405 555 350 635 372Z"/></g>
+              <g class="entry-zones"><path d="M405 25H495V210H405Z"/><path d="M505 440H595V625H505Z"/><path d="M25 232H370V322H25Z"/><path d="M630 328H975V418H630Z"/></g>
+              <g class="zone-labels"><g transform="translate(410 45)"><rect width="82" height="25" rx="5"/><text x="41" y="17" text-anchor="middle">ENTRÉE NORD</text></g><g transform="translate(510 575)"><rect width="82" height="25" rx="5"/><text x="41" y="17" text-anchor="middle">ENTRÉE SUD</text></g><g transform="translate(42 238)"><rect width="92" height="25" rx="5"/><text x="46" y="17" text-anchor="middle">ENTRÉE OUEST</text></g><g transform="translate(860 334)"><rect width="92" height="25" rx="5"/><text x="46" y="17" text-anchor="middle">ENTRÉE EST</text></g></g>
+              <g class="count-lines"><path d="M505 210H595"/><path d="M405 440H495"/><path d="M370 328V418"/><path d="M630 232V322"/></g>
+              <g class="count-line-labels"><g transform="translate(505 185)"><rect width="90" height="22" rx="4"/><text x="45" y="15" text-anchor="middle">SORTIE NORD <tspan data-count="N">0</tspan></text></g><g transform="translate(405 447)"><rect width="90" height="22" rx="4"/><text x="45" y="15" text-anchor="middle">SORTIE SUD <tspan data-count="S">0</tspan></text></g><g transform="translate(267 393)"><rect width="100" height="22" rx="4"/><text x="50" y="15" text-anchor="middle">SORTIE OUEST <tspan data-count="W">0</tspan></text></g><g transform="translate(633 300)"><rect width="100" height="22" rx="4"/><text x="50" y="15" text-anchor="middle">SORTIE EST <tspan data-count="E">0</tspan></text></g></g>
+              <g class="camera camera-nw" transform="translate(305 145)"><circle r="18"/><path d="M-8-4 4-10 11-3 4 6Z"/><circle cx="3" cy="-2" r="2"/></g><g class="camera camera-ne" transform="translate(695 145)"><circle r="18"/><path d="M-8-4 4-10 11-3 4 6Z"/><circle cx="3" cy="-2" r="2"/></g><g class="camera camera-sw" transform="translate(305 505)"><circle r="18"/><path d="M-8-4 4-10 11-3 4 6Z"/><circle cx="3" cy="-2" r="2"/></g><g class="camera camera-se" transform="translate(695 505)"><circle r="18"/><path d="M-8-4 4-10 11-3 4 6Z"/><circle cx="3" cy="-2" r="2"/></g>
+              <g class="tracked-vehicle route-ns" data-entry="N" data-exit="S" data-class="car" transform="translate(425 90)"><rect class="track-box" x="-15" y="-22" width="42" height="56" rx="4"/><rect class="vehicle-shape" x="-8" y="-14" width="28" height="40" rx="7"/><rect class="vehicle-window" x="-4" y="-7" width="20" height="13" rx="3"/><text class="vehicle-label" x="-14" y="-27">car</text></g>
+              <g class="tracked-vehicle route-sn" data-entry="S" data-exit="N" data-class="bus" transform="translate(520 570)"><rect class="track-box" x="-15" y="-34" width="42" height="64" rx="4"/><rect class="vehicle-shape" x="-8" y="-28" width="28" height="51" rx="5"/><rect class="vehicle-window" x="-4" y="-18" width="20" height="19" rx="2"/><text class="vehicle-label" x="-14" y="-39">bus</text></g>
+              <g class="tracked-vehicle route-we" data-entry="W" data-exit="E" data-class="moto" transform="translate(90 270)"><rect class="track-box" x="-24" y="-15" width="58" height="40" rx="4"/><rect class="vehicle-shape" x="-18" y="-8" width="42" height="25" rx="7"/><rect class="vehicle-window" x="-7" y="-5" width="17" height="18" rx="3"/><text class="vehicle-label" x="-23" y="-21">moto</text></g>
+              <g class="tracked-vehicle route-ew" data-entry="E" data-exit="W" data-class="car" transform="translate(910 350)"><rect class="track-box" x="-34" y="-15" width="58" height="40" rx="4"/><rect class="vehicle-shape" x="-24" y="-8" width="42" height="25" rx="7"/><rect class="vehicle-window" x="-5" y="-5" width="17" height="18" rx="3"/><text class="vehicle-label" x="-22" y="-21">car</text></g>
+              <g class="tracked-vehicle route-ns extra-car" data-entry="N" data-exit="S" data-class="car" transform="translate(470 25)"><rect class="track-box" x="-14" y="-16" width="40" height="48" rx="4"/><rect class="vehicle-shape" x="-7" y="-11" width="26" height="34" rx="7"/><rect class="vehicle-window" x="-3" y="-5" width="18" height="12" rx="3"/><text class="vehicle-label" x="-14" y="-22">car</text></g>
+              <g class="tracked-vehicle route-sn extra-south" data-entry="S" data-exit="N" data-class="car" transform="translate(565 620)"><rect class="track-box" x="-14" y="-16" width="40" height="48" rx="4"/><rect class="vehicle-shape" x="-7" y="-11" width="26" height="34" rx="7"/><rect class="vehicle-window" x="-3" y="-5" width="18" height="12" rx="3"/><text class="vehicle-label" x="-14" y="-22">car</text></g>
+              <g class="tracked-vehicle route-we extra-west" data-entry="W" data-exit="E" data-class="car" transform="translate(285 300)"><rect class="track-box" x="-22" y="-15" width="58" height="40" rx="4"/><rect class="vehicle-shape" x="-18" y="-8" width="42" height="25" rx="7"/><rect class="vehicle-window" x="-7" y="-5" width="17" height="18" rx="3"/><text class="vehicle-label" x="-23" y="-21">car</text></g>
+              <g class="tracked-vehicle route-ew extra-east" data-entry="E" data-exit="W" data-class="bus" transform="translate(760 390)"><rect class="track-box" x="-34" y="-18" width="60" height="46" rx="4"/><rect class="vehicle-shape" x="-27" y="-11" width="48" height="31" rx="8"/><rect class="vehicle-window" x="-18" y="-7" width="27" height="22" rx="4"/><text class="vehicle-label" x="-23" y="-24">bus</text></g>
+            </svg>
+            <div class="intersection-legend"><span><i class="legend-zone"></i>Zone d’entrée observée</span><span><i class="legend-box"></i>Véhicule suivi et annoté</span><span><i class="legend-line"></i>Ligne de sortie comptée</span></div>
+          </div>
+          <aside class="intersection-dashboard"><div class="intersection-dashboard-title"><span>MESURES DU CARREFOUR</span><span><i></i> SIMULATION</span></div><div class="approach-metrics"><article data-zone="N"><small>Entrée Nord</small><strong><span data-entry-count="N">0</span> <em>véhicules</em></strong><span>Caméra N · zone active</span></article><article data-zone="S"><small>Entrée Sud</small><strong><span data-entry-count="S">0</span> <em>véhicules</em></strong><span>Caméra S · zone active</span></article><article data-zone="W"><small>Entrée Ouest</small><strong><span data-entry-count="W">0</span> <em>véhicules</em></strong><span>Caméra O · zone active</span></article><article data-zone="E"><small>Entrée Est</small><strong><span data-entry-count="E">0</span> <em>véhicules</em></strong><span>Caméra E · zone active</span></article></div><h3>Comptage des voies de sortie</h3><div class="exit-metrics"><div><span>Vers le Nord</span><b data-exit-count="N">0</b><small data-exit-classes="N">car 0 · bus 0 · moto 0</small></div><div><span>Vers le Sud</span><b data-exit-count="S">0</b><small data-exit-classes="S">car 0 · bus 0 · moto 0</small></div><div><span>Vers l’Ouest</span><b data-exit-count="W">0</b><small data-exit-classes="W">car 0 · bus 0 · moto 0</small></div><div><span>Vers l’Est</span><b data-exit-count="E">0</b><small data-exit-classes="E">car 0 · bus 0 · moto 0</small></div></div><p class="intersection-note">Les compteurs sont illustratifs. En exploitation, les véhicules sont comptés lors de leur passage réel sur chaque ligne de sortie.</p></aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="coordination section" id="coordination" aria-labelledby="coordination-title"><div class="container"><div class="section-heading row-between"><div><p class="kicker">05 / INTERSECTIONS CONNECTÉES</p><h2 id="coordination-title">Du carrefour isolé <span>au réseau coordonné.</span></h2></div><p class="subtle max-w">Une exploration interactive des trois modes de fonctionnement. Les animations sont conceptuelles, pas des simulations de performances mesurées.</p></div>
+      <div class="coord-layout"><div class="coord-visual" id="coordVisual" data-mode="full"><div class="city-grid"></div><svg viewBox="0 0 760 360" aria-hidden="true" preserveAspectRatio="none"><path class="artery" d="M95 182 C220 182 248 116 373 178 S540 253 664 169"/><path class="artery secondary" d="M215 53 Q330 170 373 178 T545 300"/><path class="data-stream" d="M95 182 C220 182 248 116 373 178 S540 253 664 169"/><path class="data-stream stream2" d="M215 53 Q330 170 373 178 T545 300"/></svg><span class="intersection intersection-a"><i></i><b>A</b></span><span class="intersection intersection-b"><i></i><b>B</b></span><span class="intersection intersection-c"><i></i><b>C</b></span><span class="city-car c1"></span><span class="city-car c2"></span><span class="coord-live"><span class="live-dot"></span> <span id="coordLive">COORDINATION COMPLÈTE</span></span><div class="coord-caption">RÉSEAU URBAIN <span>// VISUALISATION CONCEPTUELLE</span></div></div>
+      <div class="coord-controls"><h3>Choisissez un mode</h3><div class="coord-buttons"><button type="button" data-coord="full" class="active"><span>01</span><strong>Coordonné</strong><small>Les intersections partagent l'information et considèrent l'aval.</small></button><button type="button" data-coord="semi"><span>02</span><strong>Semi-coordonné</strong><small>Une partie du réseau communique, d'autres carrefours restent autonomes.</small></button><button type="button" data-coord="solo"><span>03</span><strong>Isolé</strong><small>Chaque carrefour prend ses décisions sans échange avec les autres.</small></button></div><p id="coordExplanation">Les intersections échangent leur état et anticipent les arrivées pour limiter la propagation des files.</p></div></div>
+    </div></section>
+
+    <section class="section traffic-protocol-section" id="traffic-protocol" aria-labelledby="protocol-title">
+      <div class="container">
+        <p class="kicker">TRAFFIC PROTOCOL / LES RÈGLES DE DÉCISION</p>
+        <div class="section-heading"><h2 id="protocol-title">Une décision adaptative.<br><span>Des règles explicites.</span></h2><p class="subtle">Traffic AI propose des préférences de phase. Le protocole vérifie les contraintes, peut imposer un maintien ou une priorité, et encadre la phase finalement appliquée.</p></div>
+        <div class="protocol-table-wrap"><table class="protocol-table"><caption>Fonctionnement dans notre configuration expérimentale</caption><thead><tr><th scope="col">Règle</th><th scope="col">Fonctionnement</th></tr></thead><tbody>
+          <tr><th scope="row">Vert minimum</th><td>Une phase reste verte au moins <strong>15 secondes</strong> avant de pouvoir être interrompue.</td></tr>
+          <tr><th scope="row">Contrôle périodique</th><td>Après le minimum, le système examine la situation à intervalles de <strong>5 secondes</strong>.</td></tr>
+          <tr><th scope="row">Prolongation</th><td>Si la phase actuelle est conservée, son compteur de vert continue : <strong>il ne revient pas à zéro</strong>.</td></tr>
+          <tr><th scope="row">Vert maximum</th><td>À <strong>60 secondes de vert continu</strong>, la phase actuelle ne peut plus être prolongée. Une extension de cinq secondes qui dépasserait cette limite est exclue.</td></tr>
+          <tr><th scope="row">Transition jaune</th><td>Un changement de phase déclenche <strong>5 secondes de jaune</strong> avant le nouveau vert. Le jaune ne compte pas comme du vert.</td></tr>
+          <tr><th scope="row">Priorité contre la famine</th><td>Après le vert minimum, une direction concurrente avec au moins un véhicule en file et une <strong>attente moyenne observée d’au moins 60 secondes</strong> peut devenir prioritaire. La plus retardée est retenue, puis la taille de la file départage les égalités.</td></tr>
+          <tr><th scope="row">Masque des phases</th><td>Les phases interdites dans l’état courant sont exclues avant la sélection finale ; les probabilités restantes sont renormalisées.</td></tr>
+          <tr><th scope="row">Hystérésis</th><td>Une marge de <strong>0,10</strong> évite un changement non obligatoire pour une faible différence entre les probabilités de la phase proposée et de la phase actuelle.</td></tr>
+          <tr><th scope="row">Inférence sur événement — option</th><td>Le modèle est consulté lorsque la demande le justifie ; sinon, la phase peut être maintenue sans nouvel appel. Cette option est <strong>désactivée par défaut</strong> dans la configuration de référence. Les priorités obligatoires et le maximum de vert restent applicables.</td></tr>
+        </tbody></table></div>
+        <div class="traffic-protocol"><h3>Exemple : un vert nord–sud depuis 10 secondes</h3><p>Le protocole maintient la phase jusqu’au minimum de <strong>15 secondes</strong>. Ensuite, Traffic AI peut proposer de la conserver ou de choisir une autre phase admissible. Une conservation prolonge le vert jusqu’au prochain contrôle, sans remettre le compteur à zéro. Si une direction concurrente atteint le seuil d’attente avec une file présente, elle peut recevoir la priorité ; à <strong>60 secondes</strong>, le vert actuel ne peut plus être prolongé.</p><p>La règle de priorité utilise une attente moyenne : elle ne garantit pas que chaque véhicule sera servi avant 60 secondes. Ces durées décrivent une configuration expérimentale ; leur adaptation à un carrefour exige la vérification de ses mouvements et de ses transitions.</p></div>
+      </div>
+    </section>
+
+    <section class="incident-demo section" id="vehicule-arrete" aria-labelledby="incident-title" data-stage="approach">
+      <div class="container">
+        <div class="section-heading row-between">
+          <div><p class="kicker">TRAFFIC AI LIVE TRAFFIC / ÉVÉNEMENT EN DIRECT</p><h2 id="incident-title">Accident, panne ou arrêt imprévu ? Le système donne l’alerte.</h2></div>
+          <p class="subtle max-w">Après le délai de confirmation configuré — 6 secondes dans cette animation — Traffic AI signale le véhicule immobilisé au centre de contrôle pour aider à prévenir un embouteillage.</p>
+        </div>
+        <div class="incident-layout">
+          <div class="incident-visual" aria-label="Animation conceptuelle : caméra sur le terre-plein central éclairant les voies à gauche et à droite, les autres véhicules continuent de circuler tandis qu’une voiture arrêtée est suivie, puis signalée après six secondes">
+            <div class="incident-visual-head"><span><i></i> LIVE TRAFFIC</span><span>CAMÉRA CENTRALE / AXE 04 <b class="mono">SIMULATION</b></span></div>
+            <svg class="incident-road" viewBox="0 0 1100 470" role="img" aria-labelledby="incident-svg-title incident-svg-desc">
+              <title id="incident-svg-title">Détection d’un véhicule arrêté sur une voie</title><desc id="incident-svg-desc">Vue du dessus d’une route à plusieurs voies. Une caméra détecte une voiture arrêtée, puis le panneau en amont indique la fermeture de la voie.</desc>
+              <defs><linearGradient id="incident-beam-left" x1="1" x2="0"><stop stop-color="var(--accent)" stop-opacity=".28"/><stop offset="1" stop-color="var(--accent)" stop-opacity=".015"/></linearGradient><linearGradient id="incident-beam-right" x1="0" x2="1"><stop stop-color="var(--accent)" stop-opacity=".28"/><stop offset="1" stop-color="var(--accent)" stop-opacity=".015"/></linearGradient></defs>
+              <rect width="1100" height="470" fill="#07090a"/><rect x="0" y="56" width="1100" height="350" rx="18" fill="#191c1e" stroke="#34383a"/>
+              <path d="M0 171H1100M0 288H1100" stroke="#fff" stroke-opacity=".45" stroke-dasharray="30 25" stroke-width="3"/><path d="M0 55H1100M0 406H1100" stroke="#fff" stroke-opacity=".7" stroke-width="4"/>
+              <path d="M0 112H1100M0 230H1100M0 347H1100" stroke="#fff" stroke-opacity=".13" stroke-width="2"/>
+              <g class="incident-camera"><path d="M550 212V246" stroke="#9ca3a4" stroke-width="8"/><path d="M538 224h25l-3 14h-19z" fill="#fff"/><circle cx="550" cy="231" r="4" fill="var(--accent)"/><path class="camera-beam beam-left" d="M550 231L0 56V406Z" fill="url(#incident-beam-left)"/><path class="camera-beam beam-right" d="M550 231L1100 56V406Z" fill="url(#incident-beam-right)"/><text x="570" y="220" fill="#fff" font-size="13">CCTV 04 · TERRE-PLEIN</text></g>
+              <g class="lane-sign"><path d="M835 0V73M1015 0V73M835 44H1015" stroke="#73797b" stroke-width="7"/><rect x="914" y="53" width="43" height="49" rx="5" fill="#101213" stroke="#71787a" stroke-width="3"/><path class="sign-x" d="m925 64 21 25m0-25-21 25" stroke="#fff" stroke-width="5"/><text class="sign-open" x="936" y="121" text-anchor="middle" fill="#fff" font-size="11">VOIE OUVERTE</text><text class="sign-closed" x="936" y="121" text-anchor="middle" fill="var(--accent)" font-size="11">VOIE FERMÉE</text></g>
+              <g class="vehicle car-1" transform="translate(80 72)"><rect width="60" height="27" rx="8" fill="#e7e9e9"/><rect x="13" y="4" width="29" height="19" rx="4" fill="#586064"/></g>
+              <g class="vehicle car-2" transform="translate(215 185)"><rect width="60" height="27" rx="8" fill="#b6c1c5"/><rect x="13" y="4" width="29" height="19" rx="4" fill="#454e52"/></g>
+              <g class="vehicle car-3" transform="translate(360 72)"><rect width="60" height="27" rx="8" fill="#e7e9e9"/><rect x="13" y="4" width="29" height="19" rx="4" fill="#586064"/></g>
+              <g class="vehicle car-4" transform="translate(90 245)"><rect width="64" height="29" rx="8" fill="#c8d0d2"/><rect x="14" y="4" width="32" height="21" rx="4" fill="#42494c"/></g>
+              <g class="vehicle car-5" transform="translate(305 245)"><rect width="64" height="29" rx="8" fill="#e7e9e9"/><rect x="14" y="4" width="32" height="21" rx="4" fill="#42494c"/></g>
+              <g class="vehicle car-6" transform="translate(535 245)"><rect width="64" height="29" rx="8" fill="#b8c4c7"/><rect x="14" y="4" width="32" height="21" rx="4" fill="#42494c"/></g>
+              <g class="stopped-car" transform="translate(410 128)"><rect width="73" height="32" rx="8" fill="#f4f5f5" stroke="var(--accent)" stroke-width="3"/><rect x="15" y="5" width="35" height="22" rx="5" fill="#4a5255"/><circle class="detection-ring" cx="36" cy="16" r="53" fill="none" stroke="var(--accent)" stroke-width="2"/><text class="vehicle-state-label" x="36" y="-15" text-anchor="middle" fill="var(--accent)" font-size="13" font-weight="700">VÉHICULE EN APPROCHE</text></g>
+              <g class="incident-alert"><rect x="695" y="186" width="205" height="55" rx="8" fill="#080a0a" stroke="var(--accent)"/><circle cx="712" cy="204" r="5" fill="var(--accent)"/><text x="726" y="208" fill="#fff" font-size="13" font-weight="700">Véhicule arrêté détecté</text><text x="710" y="228" fill="#bfc2c3" font-size="11">Voie 2 · caméra 04 · clip joint</text></g>
+              <g class="approach-warning"><text x="575" y="96" text-anchor="middle" fill="var(--accent)" font-size="11">ALERTE EN AMONT</text></g>
+              <g fill="#8d9395" font-size="12"><text x="18" y="88">SENS DE CIRCULATION →</text><text x="18" y="383">← SENS DE CIRCULATION</text></g>
+            </svg>
+            <div class="incident-live-caption"><span class="incident-live-dot"></span><span class="incident-caption-detect">Détection en cours · suivi de l’objet</span><span class="incident-caption-close">Voie signalée fermée · action simulée</span></div>
+          </div>
+          <aside class="incident-control" aria-live="polite">
+            <div class="incident-event-title"><span class="small-pill">ÉVÉNEMENT TRAFFIC AI</span><span class="incident-priority">PRIORITÉ ÉLEVÉE</span></div>
+            <h3 class="incident-heading">La caméra observe le trafic.</h3>
+            <div class="incident-event-data"><span>Événement</span><strong>Véhicule arrêté</strong><span>Localisation</span><strong>Voie 2 · caméra 04</strong><span>Temporisation</span><strong class="incident-delay">6 s · en attente</strong><span>Statut</span><strong class="incident-status">Observation du flux</strong></div>
+            <ol class="incident-actions"><li data-step="detect"><i>01</i><span><b>Détecter après temporisation</b><small>Confirmer l’arrêt après 6 secondes et conserver un clip de l’événement.</small></span></li><li data-step="close"><i>02</i><span><b>Signaler la voie</b><small>Transmettre une demande au système de gestion du trafic.</small></span></li><li data-step="dispatch"><i>03</i><span><b>Orienter une équipe</b><small>Partager la voie et la position avec la patrouille.</small></span></li><li data-step="history"><i>04</i><span><b>Analyser l’historique</b><small>Repérer les lieux où les arrêts se répètent.</small></span></li></ol>
+            <p class="incident-caveat">Démonstration conceptuelle : l’envoi réel aux panneaux, au centre de contrôle ou aux équipes dépend des intégrations et autorisations disponibles.</p>
+          </aside>
+        </div>
+        <div class="incident-bottom"><div><h3>Un flux vidéo. Plusieurs événements utiles.</h3><p>La même caméra peut aussi aider à repérer les débris, les files et les véhicules à contresens, sous réserve de validation des modèles sur ces situations.</p></div><div class="incident-tags"><span>Véhicule arrêté</span><span>Débris sur la chaussée</span><span>File inhabituelle</span><span>Contresens</span></div></div>
+        <div class="incident-footer"><p>Comment votre salle de contrôle est-elle informée aujourd’hui lorsqu’un véhicule s’immobilise sur une voie ?</p><button class="btn btn-outline" id="incidentToggle" type="button" aria-pressed="false">Mettre l’animation en pause</button></div>
+      </div>
+    </section>
+
+    <section class="demos container" id="demonstrations" aria-labelledby="demo-title">
+      <div class="section-heading row-between"><div><p class="kicker">À LA UNE / DÉMONSTRATIONS</p><h2 id="demo-title">Voir le projet <span>en action</span></h2></div><p class="subtle max-w">Une vidéo réellement traitée par notre application et une animation conceptuelle du réseau coordonné.</p></div>
+      <div class="demo-grid">
+        <article class="demo-card" data-demo="detection"><div class="demo-media"><video id="videoDetection" src="assets/demo-detection.mp4" poster="assets/detections-aeriennes.jpg" muted loop playsinline preload="metadata" aria-label="Aperçu illustratif de la détection routière"></video><div class="media-tint"></div><button class="video-play" type="button" data-open-video="detection" aria-label="Lire la démonstration de détection"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M18 12 36 24 18 36Z" fill="currentColor"/></svg></button><span class="demo-flag">APERÇU ILLUSTRATIF</span><span class="demo-counter">01 / VISION</span></div><div class="demo-info"><div><h3>Détection et analyse du trafic</h3><p>Images routières réelles annotées, véhicules et piétons.</p></div><label class="upload-label">Utiliser ma vidéo<input type="file" accept="video/*" data-upload-video="detection"></label></div></article>
+        <article class="demo-card" data-demo="reseau"><div class="demo-media"><video id="videoReseau" src="assets/demo-reseau.mp4" poster="assets/preview-reseau.jpg" muted loop playsinline preload="metadata" aria-label="Animation conceptuelle de coordination des intersections"></video><div class="media-tint"></div><button class="video-play" type="button" data-open-video="reseau" aria-label="Lire la démonstration de coordination"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M18 12 36 24 18 36Z" fill="currentColor"/></svg></button><span class="demo-flag">SIMULATION CONCEPTUELLE</span><span class="demo-counter">02 / COORDINATION</span></div><div class="demo-info"><div><h3>Coordination à l'échelle de la ville</h3><p>Visualisation de la communication entre intersections.</p></div><label class="upload-label">Utiliser ma vidéo<input type="file" accept="video/*" data-upload-video="reseau"></label></div></article>
+      </div>
+    </section>
+
+    <section class="vision section" id="vision" aria-labelledby="vision-title"><div class="container"><div class="vision-grid"><div><p class="kicker">06 / OBJECTIF À LONG TERME</p><h2 id="vision-title">Une infrastructure plus intelligente, <span>carrefour après carrefour.</span></h2><p>Notre ambition est de construire une plateforme de régulation universelle, capable de fonctionner avec différents équipements et de passer d'une intersection pilote à un corridor, puis à l'échelle d'une ville.</p><a class="btn btn-mint" href="/#dataset">Découvrir les données <span>→</span></a></div><div class="vision-list"><div><span>01</span><p>Réduire les embouteillages, les files d'attente et les arrêts inutiles.</p></div><div><span>02</span><p>Anticiper les flux provenant des carrefours voisins, sans saturer les voies suivantes.</p></div><div><span>03</span><p>Assurer une régulation locale sûre même en cas de perte de communication.</p></div><div><span>04</span><p>S'adapter aux routes, aux feux tricolores et, si possible, aux robots de régulation.</p></div><div><span>05</span><p>Mesurer l'effet réel sur les temps d'attente, les débits et la sécurité.</p></div></div></div><div class="research-note">Ces bénéfices sont des objectifs de recherche et de développement à valider expérimentalement. Aucun gain chiffré de réduction des embouteillages n'est revendiqué à ce stade.</div></div></section>
+  </main>
+
+  <footer class="footer"><div class="container footer-main"><div class="footer-brand"><img src="assets/traffic-ai-logo.svg?v=2" width="45" height="72" alt="Logo Traffic AI : feu tricolore encadré"><div><strong>Traffic <em>AI</em></strong><span>Des routes réelles. Des données réelles.<br>Une IA pour une circulation plus intelligente.</span></div></div><div class="footer-links"><a href="#haut">Retour en haut ↑</a><a href="https://platform.ultralytics.com/kennedy-kitoko/datasets/robot-roulage-ai" target="_blank" rel="noopener noreferrer">Dataset Ultralytics ↗</a></div></div><div class="container footer-bottom"><span>Projet Traffic AI / ROBOT-ROULAGE-AI · RDC · 2026</span><span>Site vitrine de recherche · Démonstrations illustratives</span></div></footer>
+
+  <dialog class="video-modal" id="videoDialog" aria-label="Lecture d'une démonstration"><div class="dialog-header"><div><strong id="dialogTitle">Démonstration Traffic AI</strong><small id="dialogSubtitle">Animation illustrative</small></div><button class="dialog-close" type="button" id="closeDialog" aria-label="Fermer la vidéo">×</button></div><video id="dialogVideo" controls playsinline></video><p>Les vidéos intégrées sont des visualisations illustratives. Utilisez « Utiliser ma vidéo » pour charger temporairement vos propres fichiers dans ce navigateur, sans transfert vers un serveur.</p></dialog>
+  <script src="app.js?v=city-hero-1" defer></script>
+  <script src="traffic-content.js" defer></script>
+  <script src="adaptive-scenarios.js" defer></script>
+  <script src="intersection-demo.js" defer></script>
+  <script src="incident-animation.js" defer></script>
+</body>
+</html>
