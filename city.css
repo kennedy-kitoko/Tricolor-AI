@@ -1,6 +1,6 @@
 :root {
   color-scheme: light;
-  --ink:#14221d; --muted:#4f645b; --accent:#b6ed6a; --green:#356131;
+  --ink:#14221d; --muted:#4f645b; --accent:#76ff00; --green:#356131;
   --line:#dae4db; --paper:#fff; --soft:#eef4ee; --dark:#10231c;
   font:16px/1.55 "Aptos", "Segoe UI", system-ui, sans-serif;
 }
@@ -51,7 +51,7 @@ section{scroll-margin-top:20px}
 .card>div{padding:24px}
 .card p:not(.eyebrow),.levels p{margin:12px 0}
 .card a{font-size:.92rem;font-weight:750;color:#32612d}
-.dark{background:var(--dark);color:#fff;--muted:#c0d4c9;--green:#b6ed6a;--line:#395248}
+.dark{background:var(--dark);color:#fff;--muted:#c0d4c9;--green:#76ff00;--line:#395248}
 .soft{background:var(--soft)}
 .feature{display:grid;grid-template-columns:minmax(0,.88fr) minmax(0,1.25fr);align-items:center;gap:clamp(30px,6vw,88px)}
 .feature p:not(.eyebrow){margin-top:18px;max-width:59ch}
