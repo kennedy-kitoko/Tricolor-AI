@@ -1,0 +1,100 @@
+:root {
+  color-scheme: light;
+  --ink:#14221d; --muted:#4f645b; --accent:#b6ed6a; --green:#356131;
+  --line:#dae4db; --paper:#fff; --soft:#eef4ee; --dark:#10231c;
+  font:16px/1.55 "Aptos", "Segoe UI", system-ui, sans-serif;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;color:var(--ink);background:var(--paper)}
+a{color:inherit}
+img,video{width:100%;height:auto;display:block}
+figure,p{margin:0}
+h1,h2,h3,h4{margin:0;color:inherit;line-height:1.1;letter-spacing:-.025em}
+h1{font-size:clamp(3.25rem,7vw,7.4rem);line-height:.94;letter-spacing:-.065em}
+h2{font-size:clamp(2.1rem,4.7vw,4.15rem);max-width:19ch}
+h3{font-size:1.5rem}
+h4{font-size:1.12rem}
+p{color:var(--muted)}
+section{scroll-margin-top:20px}
+:focus-visible{outline:3px solid #397636;outline-offset:4px}
+.wrap{width:min(100% - 48px,1320px);margin-inline:auto}
+.section{padding-block:clamp(56px,7vw,112px)}
+.eyebrow{margin-bottom:14px;font-size:.76rem;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--green)}
+.lead{max-width:64ch;margin-top:20px;font-size:1.12rem}
+.skip{position:absolute;top:8px;left:8px;z-index:4;padding:8px;background:#fff;transform:translateY(-150%)}
+.skip:focus{transform:none}
+.site-header{min-height:72px;display:flex;align-items:center;justify-content:space-between;gap:26px}
+.brand{display:flex;align-items:center;gap:12px;font-size:1.3rem;font-weight:800;text-decoration:none;white-space:nowrap}
+.brand img{width:32px;height:43px;object-fit:contain}
+.site-header nav,.footer nav{display:flex;align-items:center;flex-wrap:wrap;gap:10px 25px;font-size:.9rem}
+.site-header nav a,.footer a{text-decoration:none}
+.site-header nav a:hover,.footer a:hover{text-decoration:underline}
+.button{display:inline-flex;width:fit-content;gap:10px;align-items:center;padding:11px 16px;border-radius:7px;border:1px solid transparent;background:var(--accent);color:#182218;font-size:.92rem;font-weight:750;text-decoration:none;white-space:normal}
+.button:hover{filter:brightness(.93)}
+.button.outline{background:#fff;border-color:#c6d2c8}
+.hero{position:relative;isolation:isolate;display:grid;align-items:center;min-height:clamp(490px,49vw,740px);overflow:hidden;background:#f3f7ef}
+.hero-visual{position:absolute;inset:0 0 0 31%;z-index:-2;overflow:hidden;container-type:size;background:url("assets/detections-aeriennes.jpg") center/cover #294137}
+.hero-visual iframe{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:max(100cqw,177.78cqh);height:max(100cqh,56.25cqw);border:0;pointer-events:none}
+.hero-visual iframe:not([src]){visibility:hidden}
+.hero::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#f3f7ef 0%,#f3f7ef 32%,rgb(243 247 239/.92) 42%,rgb(243 247 239/.33) 63%,transparent 83%)}
+.hero-copy{padding-block:70px}
+.hero-copy>p:not(.eyebrow){max-width:min(43ch,45vw);margin:24px 0;font-size:clamp(1.04rem,1.55vw,1.3rem)}
+.motion{position:absolute;right:20px;bottom:18px;border:1px solid #c0cfc5;border-radius:7px;padding:8px 11px;background:#10231c;color:white;font:inherit;font-size:.78rem;cursor:pointer}
+.grid{display:grid;gap:20px}
+.grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.grid.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+#applications .grid,.alert-list,.levels,.evidence,#demonstrations .grid{margin-top:30px}
+.card{overflow:hidden;border:1px solid var(--line);border-radius:12px;background:#fff}
+.card>img{aspect-ratio:1.9;object-fit:cover}
+.card>div{padding:24px}
+.card p:not(.eyebrow),.levels p{margin:12px 0}
+.card a{font-size:.92rem;font-weight:750;color:#32612d}
+.dark{background:var(--dark);color:#fff;--muted:#c0d4c9;--green:#b6ed6a;--line:#395248}
+.soft{background:var(--soft)}
+.feature{display:grid;grid-template-columns:minmax(0,.88fr) minmax(0,1.25fr);align-items:center;gap:clamp(30px,6vw,88px)}
+.feature p:not(.eyebrow){margin-top:18px;max-width:59ch}
+figure img,video{border-radius:10px;background:#192923}
+figcaption{margin-top:9px;color:var(--muted);font-size:.83rem}
+.checklist{list-style:none;padding:0;margin:24px 0 0}
+.checklist li{position:relative;padding:9px 0 9px 25px;border-top:1px solid var(--line)}
+.checklist li::before{content:"✓";position:absolute;left:0;color:var(--green);font-weight:800}
+.metrics{margin-top:clamp(38px,6vw,78px)}
+.metrics .grid{margin-top:16px}
+.metrics article,.alert-list article,.levels article{border:1px solid var(--line);padding:20px;border-radius:9px}
+.metrics article p,.alert-list p{margin-top:8px}
+.alert-list article{background:#fff}
+.alert-list h3{font-size:1.14rem}
+.gallery{margin-top:22px}
+.gallery img{aspect-ratio:1.75;object-fit:cover}
+.evidence{width:min(100%,860px)}
+.evidence img{aspect-ratio:1.47;object-fit:contain;background:#fff;border:1px solid var(--line)}
+#demonstrations video{aspect-ratio:16/9;object-fit:contain}
+.note{max-width:80ch;margin-top:22px}
+.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:24px}
+.footer{display:flex;justify-content:space-between;gap:20px;align-items:center;padding-block:30px}
+.footer p{margin-top:5px}
+dialog{width:min(90vw,1120px);margin:auto;padding:16px;border:1px solid #567065;border-radius:10px;background:#14251f;color:white}
+dialog::backdrop{background:#08130fe0}
+dialog button{display:block;margin:0 0 10px auto;padding:7px 10px;font:inherit;cursor:pointer}
+dialog img{max-height:74vh;object-fit:contain}
+@media(max-width:880px){
+ .header-demo{display:none}
+ .grid.four,.grid.three{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .feature{grid-template-columns:1fr}
+}
+@media(max-width:620px){
+ .wrap{width:calc(100% - 32px)}
+ .site-header{align-items:flex-start;flex-direction:column;gap:10px;padding-block:10px 12px}
+ .site-header nav{gap:8px 16px}
+ .hero{min-height:0;padding-bottom:160px}
+ .hero-copy{padding-block:45px 25px}
+ .hero-copy>p:not(.eyebrow){max-width:36ch}
+ .hero-visual{inset:40% 0 0}
+ .hero::before{background:linear-gradient(180deg,#f3f7ef 0%,#f3f7ef 57%,rgb(243 247 239/.71) 69%,transparent 90%)}
+ .grid.two,.grid.three,.grid.four{grid-template-columns:1fr}
+ .footer{align-items:flex-start;flex-direction:column}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+
