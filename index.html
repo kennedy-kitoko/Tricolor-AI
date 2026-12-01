@@ -8,6 +8,14 @@
   <link rel="icon" href="assets/favicon.png">
   <link rel="stylesheet" href="city.css?v=alert-icons-1">
   <script src="city.js?v=1" defer></script>
+  <style>
+    .demo-video-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px; margin: 24px 0; }
+    .demo-video-card { min-width: 0; overflow: hidden; border: 1px solid #d9e2d9; border-radius: 12px; background: #fff; color: #152019; }
+    .demo-video-card iframe { display: block; width: 100%; aspect-ratio: 16 / 9; background: #111; border: 0; }
+    .demo-video-copy { padding: 16px; }
+    .demo-video-copy h3 { margin: 4px 0 8px; }
+    .demo-video-copy p { margin: 0; }
+  </style>
 </head>
 <body>
   <a class="skip" href="#contenu">Aller au contenu</a>
@@ -120,6 +128,64 @@
 
     <section class="wrap section" id="demonstrations">
       <p class="eyebrow">Démonstrations</p><h2>Voir les analyses en action</h2>
+      <div class="demo-video-grid">
+        <article class="demo-video-card">
+          <iframe src="https://www.youtube-nocookie.com/embed/YwPzYcLB_Io?playsinline=1" title="Comptage des véhicules au rond-point Molard" loading="lazy" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+          <div class="demo-video-copy">
+            <span class="eyebrow">0:09</span>
+            <h3>Comptage des véhicules au rond-point Molard</h3>
+            <p>Les lignes de comptage mesurent les entrées et les sorties par voie et par type de véhicule. Une observation continue permettrait d’établir le volume journalier.</p>
+          </div>
+        </article>
+        <article class="demo-video-card">
+          <iframe src="https://www.youtube-nocookie.com/embed/W1xaCbhY2cA?playsinline=1" title="Surveillance des embouteillages au rond-point Molard" loading="lazy" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+          <div class="demo-video-copy">
+            <span class="eyebrow">0:41</span>
+            <h3>Surveillance des embouteillages au rond-point Molard</h3>
+            <p>La carte de chaleur superposée à la vidéo montre où les véhicules ralentissent et où les files se forment.</p>
+          </div>
+        </article>
+        <article class="demo-video-card">
+          <iframe src="https://www.youtube-nocookie.com/embed/K3D6-TzTozA?playsinline=1" title="Surveillance et alertes du trafic à Kinshasa" loading="lazy" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+          <div class="demo-video-copy">
+            <span class="eyebrow">0:32</span>
+            <h3>Surveillance et alertes du trafic à Kinshasa</h3>
+            <p>La carte des caméras regroupe les flux, les métriques et les alertes pour repérer les sites à examiner.</p>
+          </div>
+        </article>
+        <article class="demo-video-card">
+          <iframe src="https://www.youtube-nocookie.com/embed/P53MFTYpLmw?playsinline=1" title="Alerte de présence en zone interdite à Kinshasa" loading="lazy" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+          <div class="demo-video-copy">
+            <span class="eyebrow">0:20</span>
+            <h3>Alerte de présence en zone interdite à Kinshasa</h3>
+            <p>Une zone dessinée sur l’image déclenche une alerte lorsque la présence d’un objet appartenant à une classe interdite dépasse le délai configuré.</p>
+          </div>
+        </article>
+        <article class="demo-video-card">
+          <iframe src="https://www.youtube-nocookie.com/embed/jPOIks2gK70?playsinline=1" title="Alerte de contresens au rond-point Molard" loading="lazy" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+          <div class="demo-video-copy">
+            <span class="eyebrow">0:10</span>
+            <h3>Alerte de contresens au rond-point Molard</h3>
+            <p>Le franchissement d’une ligne dans le sens opposé à celui configuré déclenche une alerte. L’exemple montre une moto détectée sur la ligne L3.</p>
+          </div>
+        </article>
+        <article class="demo-video-card">
+          <iframe src="https://www.youtube-nocookie.com/embed/HkGRbvqzhAk?playsinline=1" title="Analyse du trafic par intelligence artificielle à Kinshasa" loading="lazy" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+          <div class="demo-video-copy">
+            <span class="eyebrow">0:25</span>
+            <h3>Analyse du trafic par intelligence artificielle à Kinshasa</h3>
+            <p>La détection et le suivi sur la vidéo produisent des données sur les véhicules et leurs déplacements.</p>
+          </div>
+        </article>
+        <article class="demo-video-card">
+          <iframe src="https://www.youtube-nocookie.com/embed/Q0HPSP9Ln0Y?playsinline=1" title="Détection et alerte de traversée interdite" loading="lazy" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+          <div class="demo-video-copy">
+            <span class="eyebrow">Short</span>
+            <h3>Détection et alerte de traversée interdite</h3>
+            <p>Le système signale un franchissement interdit sur la vidéo afin que l’opérateur puisse vérifier l’événement.</p>
+          </div>
+        </article>
+      </div>
       <div class="grid two">
         <figure><video src="assets/demo-detection.mp4" poster="assets/detections-aeriennes.jpg" controls playsinline preload="none" aria-label="Démonstration de détection routière"></video><figcaption>Détection et annotation sur des images routières.</figcaption></figure>
         <figure><video src="assets/demo-reseau.mp4" poster="assets/preview-reseau.jpg" controls playsinline preload="none" aria-label="Animation du réseau coordonné"></video><figcaption>Animation conceptuelle de la coordination de carrefours.</figcaption></figure>
