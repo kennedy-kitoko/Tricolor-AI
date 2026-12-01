@@ -17,10 +17,10 @@ h3{font-size:1.5rem}
 h4{font-size:1.12rem}
 p{color:var(--muted)}
 section{scroll-margin-top:20px}
-:focus-visible{outline:3px solid #397636;outline-offset:4px}
+:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
 .wrap{width:min(100% - 48px,1320px);margin-inline:auto}
 .section{padding-block:clamp(56px,7vw,112px)}
-.eyebrow{margin-bottom:14px;font-size:.76rem;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--green)}
+.eyebrow{margin-bottom:14px;font-size:.76rem;font-weight:800;letter-spacing:.14em;text-transform:uppercase;display:table;width:fit-content;padding:4px 8px;border-radius:4px;background:var(--accent);color:var(--ink)}
 .lead{max-width:64ch;margin-top:20px;font-size:1.12rem}
 .skip{position:absolute;top:8px;left:8px;z-index:4;padding:8px;background:#fff;transform:translateY(-150%)}
 .skip:focus{transform:none}
@@ -32,7 +32,7 @@ section{scroll-margin-top:20px}
 .site-header nav a:hover,.footer a:hover{text-decoration:underline}
 .button{display:inline-flex;width:fit-content;gap:10px;align-items:center;padding:11px 16px;border-radius:7px;border:1px solid transparent;background:var(--accent);color:#182218;font-size:.92rem;font-weight:750;text-decoration:none;white-space:normal}
 .button:hover{filter:brightness(.93)}
-.button.outline{background:#fff;border-color:#c6d2c8}
+.button.outline{background:#fff;border-color:var(--accent)}
 .hero{position:relative;isolation:isolate;display:grid;align-items:center;min-height:clamp(490px,49vw,740px);overflow:hidden;background:#f3f7ef}
 .hero-visual{position:absolute;inset:0 0 0 31%;z-index:-2;overflow:hidden;container-type:size;background:url("assets/detections-aeriennes.jpg") center/cover #294137}
 .hero-visual iframe{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:max(100cqw,177.78cqh);height:max(100cqh,56.25cqw);border:0;pointer-events:none}
@@ -50,7 +50,7 @@ section{scroll-margin-top:20px}
 .card>img{aspect-ratio:1.9;object-fit:cover}
 .card>div{padding:24px}
 .card p:not(.eyebrow),.levels p{margin:12px 0}
-.card a{font-size:.92rem;font-weight:750;color:#32612d}
+.card a{font-size:.92rem;font-weight:750;color:var(--ink);text-decoration-color:var(--accent);text-decoration-thickness:2px}
 .dark{background:var(--dark);color:#fff;--muted:#c0d4c9;--green:#76ff00;--line:#395248}
 .soft{background:var(--soft)}
 .feature{display:grid;grid-template-columns:minmax(0,.88fr) minmax(0,1.25fr);align-items:center;gap:clamp(30px,6vw,88px)}
