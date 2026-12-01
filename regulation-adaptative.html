@@ -17,6 +17,10 @@
   <link rel="stylesheet" href="traffic-software.css">
   <link rel="stylesheet" href="intersection-demo.css">
   <title>Régulation adaptative · Traffic AI</title>
+  <style>
+    .observer-images { display: grid; gap: 10px; margin-top: 16px; }
+    .observer-images img { display: block; width: 100%; height: auto; border-radius: 8px; }
+  </style>
 </head>
 <body>
   <a class="skip" href="#contenu">Aller au contenu</a>
@@ -66,7 +70,7 @@
     <section class="solution section" id="solution" aria-labelledby="solution-title"><div class="container">
       <div class="section-heading row-between"><div><p class="kicker">02 / NOTRE RÉPONSE</p><h2 id="solution-title">Trois capacités. <span>Une ville coordonnée.</span></h2></div><p class="subtle max-w">Traffic AI est conçu comme une architecture complète de perception, de décision, de communication et de sécurité — pas seulement un détecteur d'objets.</p></div>
       <div class="pillar-grid">
-        <article class="pillar"><span class="pillar-number">01</span><div class="pillar-icon">◎</div><h3>Observer.</h3><p>Des caméras et des modèles de vision estiment les véhicules, les arrivées, les files d'attente et l'occupation des voies.</p><div class="mini-visual visual-vision"><span class="detection-box a"></span><span class="detection-box b"></span><span class="detection-box c"></span><i>VISION / PERCEPTION</i></div></article>
+        <article class="pillar"><span class="pillar-number">01</span><div class="pillar-icon">◎</div><h3>Observer.</h3><p>Des caméras et des modèles de vision estiment les véhicules, les arrivées, les files d'attente et l'occupation des voies.</p><div class="observer-images"><a href="assets/observer-molard.webp"><img src="assets/observer-molard.webp" width="1255" height="712" alt="Véhicules et piétons détectés au rond-point Molard" loading="lazy"></a><a href="assets/observer-files.webp"><img src="assets/observer-files.webp" width="1255" height="700" alt="Détection des véhicules dans une file de circulation à Kinshasa" loading="lazy"></a></div></article>
         <article class="pillar"><span class="pillar-number">02</span><div class="pillar-icon">⟲</div><h3>S'adapter.</h3><p>Le contrôleur choisit des autorisations de passage selon la situation observée, dans les limites des règles de sécurité.</p><div class="mini-visual visual-signal"><div class="traffic-signal"><span class="red-light"></span><span class="yellow-light"></span><span class="green-light"></span></div><div class="signal-wave"><i></i><i></i><i></i><i></i><i></i></div><small>DÉCISION ADAPTATIVE</small></div></article>
         <article class="pillar"><span class="pillar-number">03</span><div class="pillar-icon">⌁</div><h3>Communiquer.</h3><p>Chaque carrefour tient compte des arrivées attendues et de la capacité des voies suivantes, pour éviter de déplacer l'embouteillage.</p><div class="mini-visual visual-network"><svg viewBox="0 0 290 115" aria-hidden="true"><path d="M45 60 L120 25 L197 75 L263 38 M120 25 L175 17 L263 38 M45 60 L125 100 L197 75"/><circle cx="45" cy="60" r="9"/><circle cx="120" cy="25" r="9"/><circle cx="197" cy="75" r="9"/><circle cx="263" cy="38" r="9"/><circle cx="125" cy="100" r="9"/><circle cx="175" cy="17" r="6"/></svg><i>RÉSEAU URBAIN</i></div></article>
       </div>
