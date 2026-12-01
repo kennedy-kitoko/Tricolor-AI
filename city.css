@@ -1,6 +1,6 @@
 :root {
   color-scheme: light;
-  --ink:#171719; --muted:#54545b; --accent:#b7192d; --section-mark:var(--accent);
+  --ink:#171719; --muted:#54545b; --accent:#76b900; --section-mark:var(--accent);
   --line:#dedee2; --paper:#fff; --soft:#f5f5f6; --dark:#171719;
   font:16px/1.55 "Aptos", "Segoe UI", system-ui, sans-serif;
 }
@@ -20,7 +20,7 @@ section{scroll-margin-top:20px}
 :focus-visible{outline:3px solid var(--accent);outline-offset:4px}
 .wrap{width:min(100% - 48px,1320px);margin-inline:auto}
 .section{padding-block:clamp(56px,7vw,112px)}
-.eyebrow{margin-bottom:14px;font-size:.76rem;font-weight:800;letter-spacing:.14em;text-transform:uppercase;display:table;width:fit-content;padding:4px 8px;border-radius:4px;background:#fbecef;color:var(--accent)}
+.eyebrow{margin-bottom:14px;font-size:.76rem;font-weight:800;letter-spacing:.14em;text-transform:uppercase;display:table;width:fit-content;padding:4px 8px;border-radius:4px;background:#f1f6e9;color:#3f6300}
 .lead{max-width:64ch;margin-top:20px;font-size:1.12rem}
 .skip{position:absolute;top:8px;left:8px;z-index:4;padding:8px;background:#fff;transform:translateY(-150%)}
 .skip:focus{transform:none}
@@ -30,9 +30,9 @@ section{scroll-margin-top:20px}
 .site-header nav,.footer nav{display:flex;align-items:center;flex-wrap:wrap;gap:10px 25px;font-size:.9rem}
 .site-header nav a,.footer a{text-decoration:none}
 .site-header nav a:hover,.footer a:hover{text-decoration:underline}
-.button{display:inline-flex;width:fit-content;gap:10px;align-items:center;padding:11px 16px;border-radius:7px;border:1px solid transparent;background:var(--accent);color:#fff;font-size:.92rem;font-weight:750;text-decoration:none;white-space:normal}
+.button{display:inline-flex;width:fit-content;gap:10px;align-items:center;padding:11px 16px;border-radius:7px;border:1px solid transparent;background:var(--accent);color:#000;font-size:.92rem;font-weight:750;text-decoration:none;white-space:normal}
 .button:hover{filter:brightness(.93)}
-.button.outline{background:#fff;color:var(--accent);border-color:var(--accent)}
+.button.outline{background:#fff;color:var(--ink);border-color:var(--accent)}
 .hero{position:relative;isolation:isolate;display:grid;align-items:center;min-height:clamp(490px,49vw,740px);overflow:hidden;background:#fff}
 .hero-visual{position:absolute;inset:0 0 0 31%;z-index:-2;overflow:hidden;container-type:size;background:url("assets/detections-aeriennes.jpg") center/cover #26262a}
 .hero-visual iframe{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:max(100cqw,177.78cqh);height:max(100cqh,56.25cqw);border:0;pointer-events:none}
@@ -51,8 +51,8 @@ section{scroll-margin-top:20px}
 .card>div{padding:24px}
 .card p:not(.eyebrow),.levels p{margin:12px 0}
 .card a{font-size:.92rem;font-weight:750;color:var(--ink);text-decoration-color:var(--accent);text-decoration-thickness:2px}
-.dark{background:var(--dark);color:#fff;--muted:#d2d2d7;--section-mark:#ff8b99;--line:#48484f}
-.dark .eyebrow{background:#42232a;color:#ffdce1}
+.dark{background:var(--dark);color:#fff;--muted:#d2d2d7;--section-mark:#a0d450;--line:#48484f}
+.dark .eyebrow{background:#28361a;color:#d8edb8}
 #hero-title,#intro-title{color:var(--ink)}
 .dark #hero-title,.dark #intro-title{color:#fff}
 .soft{background:var(--soft)}
