@@ -54,7 +54,12 @@
   ];
   const ruleDemo=document.createElement('div');ruleDemo.className='protocol-animations';ruleDemo.innerHTML='<p class="kicker">ANIMER LE TRAFFIC PROTOCOL</p><h3>Explorer chaque règle</h3><div class="rule-tabs" role="group" aria-label="Règle à illustrer"></div><div class="rule-animation" data-rule="hold"><div class="rule-stage"><div class="rule-lane"><span class="rule-vehicle"></span><span class="rule-stop"></span></div><div class="rule-lights"><i></i><i></i><i></i></div><div class="rule-progress"><span></span></div><div class="rule-options"><span>ETWT</span><span>NTST</span><span>ELWL</span><span>NLSL</span></div><span class="rule-event">ÉVÉNEMENT → INFÉRENCE</span></div><h4 class="rule-sequence"></h4><p class="rule-caption"></p><small>Illustration en boucle à temps accéléré : aucune commande réelle de feux.</small><button class="btn btn-outline rule-pause" type="button">Mettre en pause</button></div>';
   const intersectionConsole=document.querySelector('.intersection-console');
-  if(intersectionConsole)intersectionConsole.after(phasePanel,ruleDemo);
+  const protocol = section.querySelector('.integrated-protocol');
+  if (protocol && protocolSection.hasAttribute('data-phase-controls-first')) {
+    protocol.prepend(phasePanel);
+    protocol.append(ruleDemo);
+  }
+  else if(intersectionConsole)intersectionConsole.after(phasePanel,ruleDemo);
   else{section.querySelector('.scenario-layout').after(phasePanel);phasePanel.after(ruleDemo)}
   ruleAnimations.forEach(([name,sequence,caption,mode],i)=>{const button=document.createElement('button');button.type='button';button.textContent=name;button.setAttribute('aria-pressed',String(i===0));button.addEventListener('click',()=>{ruleDemo.querySelectorAll('.rule-tabs button').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));const stage=ruleDemo.querySelector('.rule-animation');stage.dataset.rule=mode;ruleDemo.querySelector('.rule-sequence').textContent=sequence;ruleDemo.querySelector('.rule-caption').textContent=caption});ruleDemo.querySelector('.rule-tabs').append(button)});
   ruleDemo.querySelector('.rule-sequence').textContent=ruleAnimations[0][1];ruleDemo.querySelector('.rule-caption').textContent=ruleAnimations[0][2];
