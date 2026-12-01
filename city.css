@@ -1,7 +1,7 @@
 :root {
   color-scheme: light;
-  --ink:#14221d; --muted:#4f645b; --accent:#76ff00; --green:#356131;
-  --line:#dae4db; --paper:#fff; --soft:#eef4ee; --dark:#10231c;
+  --ink:#171719; --muted:#54545b; --accent:#b7192d; --section-mark:var(--accent);
+  --line:#dedee2; --paper:#fff; --soft:#f5f5f6; --dark:#171719;
   font:16px/1.55 "Aptos", "Segoe UI", system-ui, sans-serif;
 }
 *,*::before,*::after{box-sizing:border-box}
@@ -20,7 +20,7 @@ section{scroll-margin-top:20px}
 :focus-visible{outline:3px solid var(--accent);outline-offset:4px}
 .wrap{width:min(100% - 48px,1320px);margin-inline:auto}
 .section{padding-block:clamp(56px,7vw,112px)}
-.eyebrow{margin-bottom:14px;font-size:.76rem;font-weight:800;letter-spacing:.14em;text-transform:uppercase;display:table;width:fit-content;padding:4px 8px;border-radius:4px;background:var(--accent);color:var(--ink)}
+.eyebrow{margin-bottom:14px;font-size:.76rem;font-weight:800;letter-spacing:.14em;text-transform:uppercase;display:table;width:fit-content;padding:4px 8px;border-radius:4px;background:#fbecef;color:var(--accent)}
 .lead{max-width:64ch;margin-top:20px;font-size:1.12rem}
 .skip{position:absolute;top:8px;left:8px;z-index:4;padding:8px;background:#fff;transform:translateY(-150%)}
 .skip:focus{transform:none}
@@ -30,17 +30,17 @@ section{scroll-margin-top:20px}
 .site-header nav,.footer nav{display:flex;align-items:center;flex-wrap:wrap;gap:10px 25px;font-size:.9rem}
 .site-header nav a,.footer a{text-decoration:none}
 .site-header nav a:hover,.footer a:hover{text-decoration:underline}
-.button{display:inline-flex;width:fit-content;gap:10px;align-items:center;padding:11px 16px;border-radius:7px;border:1px solid transparent;background:var(--accent);color:#182218;font-size:.92rem;font-weight:750;text-decoration:none;white-space:normal}
+.button{display:inline-flex;width:fit-content;gap:10px;align-items:center;padding:11px 16px;border-radius:7px;border:1px solid transparent;background:var(--accent);color:#fff;font-size:.92rem;font-weight:750;text-decoration:none;white-space:normal}
 .button:hover{filter:brightness(.93)}
-.button.outline{background:#fff;border-color:var(--accent)}
+.button.outline{background:#fff;color:var(--accent);border-color:var(--accent)}
 .hero{position:relative;isolation:isolate;display:grid;align-items:center;min-height:clamp(490px,49vw,740px);overflow:hidden;background:#fff}
-.hero-visual{position:absolute;inset:0 0 0 31%;z-index:-2;overflow:hidden;container-type:size;background:url("assets/detections-aeriennes.jpg") center/cover #294137}
+.hero-visual{position:absolute;inset:0 0 0 31%;z-index:-2;overflow:hidden;container-type:size;background:url("assets/detections-aeriennes.jpg") center/cover #26262a}
 .hero-visual iframe{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:max(100cqw,177.78cqh);height:max(100cqh,56.25cqw);border:0;pointer-events:none}
 .hero-visual iframe:not([src]){visibility:hidden}
 .hero::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#fff 0%,#fff 32%,rgb(255 255 255/.92) 42%,rgb(255 255 255/.33) 63%,transparent 83%)}
 .hero-copy{padding-block:70px}
 .hero-copy>p:not(.eyebrow){max-width:min(43ch,45vw);margin:24px 0;font-size:clamp(1.04rem,1.55vw,1.3rem)}
-.motion{position:absolute;right:20px;bottom:18px;border:1px solid #c0cfc5;border-radius:7px;padding:8px 11px;background:var(--accent);color:white;text-shadow:0 1px 3px #244000,0 0 2px #244000;font:inherit;font-size:.78rem;cursor:pointer}
+.motion{position:absolute;right:20px;bottom:18px;border:1px solid #dedee2;border-radius:7px;padding:8px 11px;background:var(--dark);color:white;font:inherit;font-size:.78rem;cursor:pointer}
 .grid{display:grid;gap:20px}
 .grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -51,18 +51,18 @@ section{scroll-margin-top:20px}
 .card>div{padding:24px}
 .card p:not(.eyebrow),.levels p{margin:12px 0}
 .card a{font-size:.92rem;font-weight:750;color:var(--ink);text-decoration-color:var(--accent);text-decoration-thickness:2px}
-.dark{background:var(--accent);color:#fff;--muted:#fff;--green:#fff;--line:rgba(255,255,255,.75);text-shadow:0 1px 3px #244000,0 0 2px #244000}
-.dark .eyebrow{background:var(--ink);color:#fff;text-shadow:none}
-#hero-title,#intro-title{color:var(--accent);text-shadow:0 1px 2px #31551c}
+.dark{background:var(--dark);color:#fff;--muted:#d2d2d7;--section-mark:#ff8b99;--line:#48484f}
+.dark .eyebrow{background:#42232a;color:#ffdce1}
+#hero-title,#intro-title{color:var(--ink)}
 .dark #hero-title,.dark #intro-title{color:#fff}
 .soft{background:var(--soft)}
 .feature{display:grid;grid-template-columns:minmax(0,.88fr) minmax(0,1.25fr);align-items:center;gap:clamp(30px,6vw,88px)}
 .feature p:not(.eyebrow){margin-top:18px;max-width:59ch}
-figure img,video{border-radius:10px;background:#192923}
+figure img,video{border-radius:10px;background:#202024}
 figcaption{margin-top:9px;color:var(--muted);font-size:.83rem}
 .checklist{list-style:none;padding:0;margin:24px 0 0}
 .checklist li{position:relative;padding:9px 0 9px 25px;border-top:1px solid var(--line)}
-.checklist li::before{content:"✓";position:absolute;left:0;color:var(--green);font-weight:800}
+.checklist li::before{content:"✓";position:absolute;left:0;color:var(--section-mark);font-weight:800}
 .metrics{margin-top:clamp(38px,6vw,78px)}
 .metrics .grid{margin-top:16px}
 .metrics article,.alert-list article,.levels article{border:1px solid var(--line);padding:20px;border-radius:9px}
@@ -78,8 +78,8 @@ figcaption{margin-top:9px;color:var(--muted);font-size:.83rem}
 .actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:24px}
 .footer{display:flex;justify-content:space-between;gap:20px;align-items:center;padding-block:30px}
 .footer p{margin-top:5px}
-dialog{width:min(90vw,1120px);margin:auto;padding:16px;border:1px solid #567065;border-radius:10px;background:#14251f;color:white}
-dialog::backdrop{background:#08130fe0}
+dialog{width:min(90vw,1120px);margin:auto;padding:16px;border:1px solid #525259;border-radius:10px;background:#171719;color:white}
+dialog::backdrop{background:#080809e0}
 dialog button{display:block;margin:0 0 10px auto;padding:7px 10px;font:inherit;cursor:pointer}
 dialog img{max-height:74vh;object-fit:contain}
 @media(max-width:880px){
