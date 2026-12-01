@@ -10,7 +10,7 @@
   <meta property="og:type" content="website">
   <link rel="icon" href="assets/traffic-ai-logo.svg?v=2" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="traffic-theme.css">
+  <link rel="stylesheet" href="traffic-theme.css?v=city-hero-1">
   <link rel="stylesheet" href="brand-logo.css">
   <link rel="stylesheet" href="incident-animation.css">
   <link rel="stylesheet" href="incident-timing.css">
@@ -36,24 +36,22 @@
   </header>
 
   <main id="contenu">
-    <section class="hero container" aria-labelledby="hero-title">
-      <div class="hero-copy">
-        <div class="eyebrow"><span class="pulse-dot"></span> TRAFFIC AI <span class="hairline"></span> VISION POUR LES VILLES</div>
-        <h1 id="hero-title">L’intelligence artificielle au service de la gestion de la circulation routière<br><span>à l’échelle d’une ville</span></h1>
-        <p class="hero-lead">Une intelligence artificielle pour observer la circulation, adapter les décisions aux conditions réelles et coordonner les intersections à l'échelle d'une ville.</p>
-        <p class="hero-description">Des routes de Kinshasa aux réseaux urbains du monde entier : un système pensé pour les feux tricolores classiques et, lorsque les interfaces le permettent, les robots de régulation.</p>
-        <div class="hero-actions"><a class="btn btn-mint" href="#demonstrations">Voir les démonstrations <span>↘</span></a><a class="btn btn-outline" href="#solution">Découvrir Traffic AI <span>→</span></a></div>
-        <div class="hero-tags"><span><b>01</b> Observer</span><span><b>02</b> S'adapter</span><span><b>03</b> Communiquer</span></div>
+    <section class="city-hero" aria-labelledby="hero-title">
+      <div class="city-hero-media" aria-hidden="true">
+        <iframe id="city-hero-video" title="Démonstration vidéo Traffic AI" tabindex="-1"
+          data-src="https://www.youtube-nocookie.com/embed/HkGRbvqzhAk?autoplay=1&amp;mute=1&amp;loop=1&amp;playlist=HkGRbvqzhAk&amp;controls=0&amp;playsinline=1"
+          allow="autoplay; encrypted-media" referrerpolicy="strict-origin-when-cross-origin"></iframe>
       </div>
-      <div class="hero-art">
-        <img class="hero-photo" src="assets/congestion.jpg" alt="Circulation dense et embouteillages sur une route urbaine de Kinshasa">
-        <div class="hero-art-shade"></div><div class="scanline"></div>
-        <div class="hero-art-top"><span class="live-dot"></span> ANALYSE DU TRAFIC <span class="mono">CONCEPT 01</span></div>
-        <div class="hero-target target-one"><i></i><span>CARREFOUR A</span></div><div class="hero-target target-two"><i></i><span>CARREFOUR B</span></div><div class="hero-target target-three"><i></i><span>CARREFOUR C</span></div>
-        <svg class="hero-paths" viewBox="0 0 600 510" aria-hidden="true" preserveAspectRatio="none"><path d="M85 332 Q190 110 320 225 T520 155"/><path d="M120 425 Q340 335 520 155"/></svg>
-        <div class="hero-overlay"><div class="overlay-icon">↗</div><div><small>La vision de Traffic AI</small><strong>Un trafic connecté, pas des carrefours isolés.</strong></div></div>
-        <div class="hero-corner tl"></div><div class="hero-corner tr"></div><div class="hero-corner bl"></div><div class="hero-corner br"></div>
+      <div class="container city-hero-content">
+        <p class="city-hero-kicker">TRAFFIC AI · SMART CITY</p>
+        <h1 id="hero-title">L’IA au service de la ville</h1>
+        <p class="city-hero-lead">Analysez la circulation, détectez les situations à risque et supervisez les caméras de la ville sur une même carte.</p>
+        <div class="city-hero-actions">
+          <a class="btn city-hero-primary" href="#demonstrations">Voir les démonstrations</a>
+          <a class="btn city-hero-secondary" href="#solution">Découvrir Traffic AI <span aria-hidden="true">→</span></a>
+        </div>
       </div>
+      <button class="city-hero-toggle" id="city-hero-toggle" type="button" hidden>Lire la vidéo de fond</button>
     </section>
 
     <section class="demos container" id="demonstrations" aria-labelledby="demo-title">
@@ -331,7 +329,7 @@
   <footer class="footer"><div class="container footer-main"><div class="footer-brand"><img src="assets/traffic-ai-logo.svg?v=2" width="45" height="72" alt="Logo Traffic AI : feu tricolore encadré"><div><strong>Traffic <em>AI</em></strong><span>Des routes réelles. Des données réelles.<br>Une IA pour une circulation plus intelligente.</span></div></div><div class="footer-links"><a href="#haut">Retour en haut ↑</a><a href="https://platform.ultralytics.com/kennedy-kitoko/datasets/robot-roulage-ai" target="_blank" rel="noopener noreferrer">Dataset Ultralytics ↗</a></div></div><div class="container footer-bottom"><span>Projet Traffic AI / ROBOT-ROULAGE-AI · RDC · 2026</span><span>Site vitrine de recherche · Démonstrations illustratives</span></div></footer>
 
   <dialog class="video-modal" id="videoDialog" aria-label="Lecture d'une démonstration"><div class="dialog-header"><div><strong id="dialogTitle">Démonstration Traffic AI</strong><small id="dialogSubtitle">Animation illustrative</small></div><button class="dialog-close" type="button" id="closeDialog" aria-label="Fermer la vidéo">×</button></div><video id="dialogVideo" controls playsinline></video><p>Les vidéos intégrées sont des visualisations illustratives. Utilisez « Utiliser ma vidéo » pour charger temporairement vos propres fichiers dans ce navigateur, sans transfert vers un serveur.</p></dialog>
-  <script src="app.js" defer></script>
+  <script src="app.js?v=city-hero-1" defer></script>
   <script src="traffic-content.js" defer></script>
   <script src="adaptive-scenarios.js" defer></script>
   <script src="intersection-demo.js" defer></script>
