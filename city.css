@@ -101,3 +101,6 @@ dialog img{max-height:74vh;object-fit:contain}
 
 .alert-list h3{display:flex;align-items:center;gap:11px;min-height:32px}
 .alert-list .alert-icon{width:32px;height:32px;object-fit:contain;flex:0 0 32px}
+
+#carte{background:var(--accent);color:var(--ink);--muted:#223321;--green:var(--ink);--line:#31551c}
+#carte .eyebrow{background:var(--ink);color:var(--accent)}
