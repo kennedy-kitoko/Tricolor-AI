@@ -43,7 +43,7 @@
     <section class="city-hero" aria-labelledby="hero-title">
       <div class="city-hero-media" aria-hidden="true">
         <iframe id="city-hero-video" title="Démonstration vidéo Traffic AI" tabindex="-1"
-          data-src="https://www.youtube-nocookie.com/embed/HkGRbvqzhAk?autoplay=1&amp;mute=1&amp;loop=1&amp;playlist=HkGRbvqzhAk&amp;controls=0&amp;playsinline=1"
+          data-src="https://www.youtube-nocookie.com/embed/W1xaCbhY2cA?autoplay=1&amp;mute=1&amp;loop=1&amp;playlist=W1xaCbhY2cA&amp;controls=0&amp;playsinline=1"
           allow="autoplay; encrypted-media" referrerpolicy="strict-origin-when-cross-origin"></iframe>
       </div>
       <div class="container city-hero-content">
@@ -118,7 +118,7 @@
       <div class="coord-controls"><h3>Choisissez un mode</h3><div class="coord-buttons"><button type="button" data-coord="full" class="active"><span>01</span><strong>Coordonné</strong><small>Les intersections partagent l'information et considèrent l'aval.</small></button><button type="button" data-coord="semi"><span>02</span><strong>Semi-coordonné</strong><small>Une partie du réseau communique, d'autres carrefours restent autonomes.</small></button><button type="button" data-coord="solo"><span>03</span><strong>Isolé</strong><small>Chaque carrefour prend ses décisions sans échange avec les autres.</small></button></div><p id="coordExplanation">Les intersections échangent leur état et anticipent les arrivées pour limiter la propagation des files.</p></div></div>
     </div></section>
 
-    <section class="section traffic-protocol-section" id="traffic-protocol" aria-labelledby="protocol-title">
+    <section class="section traffic-protocol-section" id="traffic-protocol" data-phase-controls-first aria-labelledby="protocol-title">
       <div class="container">
         <p class="kicker">TRAFFIC PROTOCOL / LES RÈGLES DE DÉCISION</p>
         <div class="section-heading"><h2 id="protocol-title">Une décision adaptative.<br><span>Des règles explicites.</span></h2><p class="subtle">Traffic AI propose des préférences de phase. Le protocole vérifie les contraintes, peut imposer un maintien ou une priorité, et encadre la phase finalement appliquée.</p></div>
@@ -196,7 +196,7 @@
   <dialog class="video-modal" id="videoDialog" aria-label="Lecture d'une démonstration"><div class="dialog-header"><div><strong id="dialogTitle">Démonstration Traffic AI</strong><small id="dialogSubtitle">Animation illustrative</small></div><button class="dialog-close" type="button" id="closeDialog" aria-label="Fermer la vidéo">×</button></div><video id="dialogVideo" controls playsinline></video><p>Les vidéos intégrées sont des visualisations illustratives. Utilisez « Utiliser ma vidéo » pour charger temporairement vos propres fichiers dans ce navigateur, sans transfert vers un serveur.</p></dialog>
   <script src="app.js?v=city-hero-1" defer></script>
   <script src="traffic-content.js" defer></script>
-  <script src="adaptive-scenarios.js" defer></script>
+  <script src="adaptive-scenarios.js?v=phase-controls-1" defer></script>
   <script src="intersection-demo.js" defer></script>
   <script src="incident-animation.js" defer></script>
 </body>
