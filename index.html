@@ -6,7 +6,7 @@
   <meta name="description" content="Traffic AI analyse les flux des caméras urbaines. Comptage, alertes, carte des caméras et rapports par site, de Kinshasa à l’échelle de la ville.">
   <title>Traffic AI · L’IA au service de la ville</title>
   <link rel="icon" href="assets/favicon.png">
-  <link rel="stylesheet" href="city.css?v=1">
+  <link rel="stylesheet" href="city.css?v=alert-icons-1">
   <script src="city.js?v=1" defer></script>
 </head>
 <body>
@@ -101,15 +101,15 @@
         <p class="eyebrow">Alertes et intervention</p><h2>De la détection à la notification</h2>
         <p class="lead">Le logiciel signale les événements dans l’interface et sur la carte. Selon la règle et la configuration, Telegram peut recevoir une capture, l’heure, le lieu, la caméra et les détails de l’événement.</p>
         <div class="grid three alert-list">
-          <article><h3>Véhicule immobilisé</h3><p>Arrêt prolongé dans une zone surveillée. Peut signaler une panne ou une obstruction à vérifier.</p></article>
-          <article><h3>Présence en zone interdite</h3><p>Détection d’une classe non autorisée qui reste dans la zone au-delà du délai réglé.</p></article>
-          <article><h3>Approche d’une zone interdite</h3><p>Objet suivi à proximité du périmètre, selon la distance et le délai configurés.</p></article>
-          <article><h3>Passage en sens inverse</h3><p>Franchissement dans le sens opposé sur une ligne où la règle est activée.</p></article>
-          <article><h3>Attente maximale atteinte</h3><p>Temps de présence supérieur au seuil de la zone, y compris si l’objet se déplace.</p></article>
-          <article><h3>Ralentissement persistant</h3><p>Vitesse basse, occupation élevée et durée minimale sur une voie surveillée.</p></article>
-          <article><h3>Congestion de la caméra</h3><p>Nombre de véhicules dans l’image entière au seuil propre à la caméra.</p></article>
-          <article><h3>Zone nommée saturée</h3><p>Nombre de véhicules présents dans la zone au seuil configuré.</p></article>
-          <article><h3>Parking complet</h3><p>Capacité de la zone de stationnement atteinte.</p></article>
+          <article><h3><img class="alert-icon" src="ETAPE/ETAPE%201/demo_customtkinter/web/icons/stop.png" alt="" width="32" height="32" loading="lazy"><span>Véhicule immobilisé</span></h3><p>Arrêt prolongé dans une zone surveillée. Peut signaler une panne ou une obstruction à vérifier.</p></article>
+          <article><h3><img class="alert-icon" src="ETAPE/ETAPE%201/demo_customtkinter/web/icons/warning.png" alt="" width="32" height="32" loading="lazy"><span>Présence en zone interdite</span></h3><p>Détection d’une classe non autorisée qui reste dans la zone au-delà du délai réglé.</p></article>
+          <article><h3><img class="alert-icon" src="ETAPE/ETAPE%201/demo_customtkinter/web/icons/zone-approach.png" alt="" width="32" height="32" loading="lazy"><span>Approche d’une zone interdite</span></h3><p>Objet suivi à proximité du périmètre, selon la distance et le délai configurés.</p></article>
+          <article><h3><img class="alert-icon" src="ETAPE/ETAPE%201/demo_customtkinter/web/icons/wrong_way.png" alt="" width="32" height="32" loading="lazy"><span>Passage en sens inverse</span></h3><p>Franchissement dans le sens opposé sur une ligne où la règle est activée.</p></article>
+          <article><h3><img class="alert-icon" src="ETAPE/ETAPE%201/demo_customtkinter/web/icons/wait.png" alt="" width="32" height="32" loading="lazy"><span>Attente maximale atteinte</span></h3><p>Temps de présence supérieur au seuil de la zone, y compris si l’objet se déplace.</p></article>
+          <article><h3><img class="alert-icon" src="ETAPE/ETAPE%201/demo_customtkinter/web/icons/capacity-frame.png" alt="" width="32" height="32" loading="lazy"><span>Ralentissement persistant</span></h3><p>Vitesse basse, occupation élevée et durée minimale sur une voie surveillée.</p></article>
+          <article><h3><img class="alert-icon" src="ETAPE/ETAPE%201/demo_customtkinter/web/icons/capacity-frame.png" alt="" width="32" height="32" loading="lazy"><span>Congestion de la caméra</span></h3><p>Nombre de véhicules dans l’image entière au seuil propre à la caméra.</p></article>
+          <article><h3><img class="alert-icon" src="ETAPE/ETAPE%201/demo_customtkinter/web/icons/capacity-zone.png" alt="" width="32" height="32" loading="lazy"><span>Zone nommée saturée</span></h3><p>Nombre de véhicules présents dans la zone au seuil configuré.</p></article>
+          <article><h3><img class="alert-icon" src="ETAPE/ETAPE%201/demo_customtkinter/web/icons/capacity-parking.png" alt="" width="32" height="32" loading="lazy"><span>Parking complet</span></h3><p>Capacité de la zone de stationnement atteinte.</p></article>
         </div>
         <div class="grid two evidence">
           <figure><a class="zoom-link" href="assets/telegram-vehicle-stop.jpg" data-zoom><img src="assets/telegram-vehicle-stop.jpg" alt="Notification Telegram d’un véhicule immobilisé avec capture et localisation" loading="lazy"></a><figcaption>Véhicule immobilisé · exemple envoyé sur Telegram</figcaption></figure>
