@@ -133,5 +133,5 @@ if (cityHeroVideo && cityHeroToggle) {
   }
   cityHeroToggle.hidden = false;
   cityHeroToggle.addEventListener('click', () => setCityHeroPlaying(!cityHeroVideo.hasAttribute('src')));
-  setCityHeroPlaying(!window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  setCityHeroPlaying(!cityHeroVideo.hasAttribute('data-poster-first') && !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 }

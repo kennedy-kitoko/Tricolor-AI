@@ -1,0 +1,6 @@
+iframe[data-poster-first]:not([src]) { visibility: hidden; }
+.traffic-video-poster, .traffic-video-player { display:block; width:100%; aspect-ratio:16/9; border:0; border-radius:12px; }
+.traffic-video-poster { position:relative; overflow:hidden; padding:0; background:#111; cursor:pointer; }
+.traffic-video-poster img { display:block; width:100%; height:100%; object-fit:cover; }
+.traffic-video-poster span { position:absolute; inset:auto auto 1rem 1rem; padding:.65rem 1rem; border-radius:6px; background:#111; color:#fff; font-weight:700; }
+.traffic-video-poster:focus-visible { outline:3px solid #76b900; outline-offset:3px; }

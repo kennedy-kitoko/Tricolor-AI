@@ -7,7 +7,7 @@
   <title>Traffic AI · L’IA au service de la ville</title>
   <link rel="icon" type="image/svg+xml" href="assets/traffic-ai-logo.svg?v=tab-1">
   <link rel="stylesheet" href="city.css?v=vert-vif-5">
-  <script src="city.js?v=1" defer></script>
+  <script src="city.js?v=video-posters-1" defer></script>
   <style>
     .demo-video-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px; margin: 24px 0; }
     .demo-video-card { min-width: 0; overflow: hidden; border: 1px solid #d9e2d9; border-radius: 12px; background: #fff; color: #152019; }
@@ -18,6 +18,8 @@
     .inline-demo { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 8px; background: #111; }
     .smart-traffic-demo { margin: 16px 0; }
   </style>
+<link rel="stylesheet" href="video-posters.css">
+<script src="video-posters.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#contenu">Aller au contenu</a>
@@ -30,8 +32,8 @@
   </header>
   <main id="contenu">
     <section class="hero" aria-labelledby="hero-title">
-      <div class="hero-visual" aria-hidden="true">
-        <iframe id="hero-video" tabindex="-1" title="Démonstration Traffic AI" allow="autoplay; encrypted-media"
+      <div class="hero-visual" style="background:url('assets/molard-trafic-affiche.webp') center/cover no-repeat" aria-hidden="true">
+        <iframe id="hero-video" data-poster-first tabindex="-1" title="Démonstration Traffic AI" allow="autoplay; encrypted-media"
           data-src="https://www.youtube-nocookie.com/embed/HkGRbvqzhAk?autoplay=1&amp;mute=1&amp;loop=1&amp;playlist=HkGRbvqzhAk&amp;controls=0&amp;playsinline=1"></iframe>
       </div>
       <div class="wrap hero-copy">
@@ -50,7 +52,7 @@
     </section>
 
     <section class="traffic-video-showcase" aria-label="Feux tricolores adaptatifs coordonnés à l’échelle d’une ville" style="width:min(92%,1200px);margin:24px auto">
-      <iframe src="https://www.youtube-nocookie.com/embed/W1xaCbhY2cA?autoplay=1&amp;mute=1&amp;playsinline=1" title="Feux tricolores adaptatifs coordonnés à l’échelle d’une ville" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen style="display:block;width:100%;aspect-ratio:16/9;border:0;border-radius:12px"></iframe>
+      <button type="button" class="traffic-video-poster" aria-label="Lire la vidéo sur les feux adaptatifs"><img src="assets/molard-congestion-affiche.webp" alt="" loading="lazy"><span aria-hidden="true">▶ Lire la vidéo</span></button>
       <p><a href="https://www.youtube.com/watch?v=W1xaCbhY2cA" target="_blank" rel="noopener noreferrer">Ouvrir la vidéo sur YouTube ↗</a></p>
     </section>
 

@@ -19,6 +19,8 @@
     .observer-images { display: grid; gap: 10px; margin-top: 16px; }
     .observer-images img { display: block; width: 100%; height: auto; border-radius: 8px; }
   </style>
+<link rel="stylesheet" href="video-posters.css">
+<script src="video-posters.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#contenu">Aller au contenu</a>
@@ -39,8 +41,8 @@
 
   <main id="contenu">
     <section class="city-hero" aria-labelledby="hero-title">
-      <div class="city-hero-media" aria-hidden="true">
-        <iframe id="city-hero-video" title="Démonstration vidéo Traffic AI" tabindex="-1"
+      <div class="city-hero-media" style="background:url('assets/molard-alerte-affiche.webp') center/cover no-repeat" aria-hidden="true">
+        <iframe id="city-hero-video" data-poster-first title="Démonstration vidéo Traffic AI" tabindex="-1"
           data-src="https://www.youtube-nocookie.com/embed/W1xaCbhY2cA?autoplay=1&amp;mute=1&amp;loop=1&amp;playlist=W1xaCbhY2cA&amp;controls=0&amp;playsinline=1"
           allow="autoplay; encrypted-media" referrerpolicy="strict-origin-when-cross-origin"></iframe>
       </div>
@@ -66,7 +68,7 @@
     </div></section>
 
     <section class="traffic-video-showcase" aria-label="Feux tricolores adaptatifs coordonnés à l’échelle d’une ville" style="width:min(92%,1200px);margin:24px auto">
-      <iframe src="https://www.youtube-nocookie.com/embed/W1xaCbhY2cA?autoplay=1&amp;mute=1&amp;playsinline=1" title="Feux tricolores adaptatifs coordonnés à l’échelle d’une ville" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen style="display:block;width:100%;aspect-ratio:16/9;border:0;border-radius:12px"></iframe>
+      <button type="button" class="traffic-video-poster" aria-label="Lire la vidéo sur les feux adaptatifs"><img src="assets/molard-congestion-affiche.webp" alt="" loading="lazy"><span aria-hidden="true">▶ Lire la vidéo</span></button>
       <p><a href="https://www.youtube.com/watch?v=W1xaCbhY2cA" target="_blank" rel="noopener noreferrer">Ouvrir la vidéo sur YouTube ↗</a></p>
     </section>
 
@@ -145,7 +147,7 @@
   <footer class="footer"><div class="container footer-main"><div class="footer-brand"><img src="assets/traffic-ai-logo.svg?v=2" width="45" height="72" alt="Logo Traffic AI : feu tricolore encadré"><div><strong>Traffic <em>AI</em></strong><span>Des routes réelles. Des données réelles.<br>Une IA pour une circulation plus intelligente.</span></div></div><div class="footer-links"><a href="#haut">Retour en haut ↑</a><a href="https://platform.ultralytics.com/kennedy-kitoko/datasets/robot-roulage-ai" target="_blank" rel="noopener noreferrer">Dataset Ultralytics ↗</a></div></div><div class="container footer-bottom"><span>Projet Traffic AI / ROBOT-ROULAGE-AI · RDC · 2026</span><span>Site vitrine de recherche · Démonstrations illustratives</span></div></footer>
 
   <dialog class="video-modal" id="videoDialog" aria-label="Lecture d'une démonstration"><div class="dialog-header"><div><strong id="dialogTitle">Démonstration Traffic AI</strong><small id="dialogSubtitle">Animation illustrative</small></div><button class="dialog-close" type="button" id="closeDialog" aria-label="Fermer la vidéo">×</button></div><video id="dialogVideo" controls playsinline></video><p>Les vidéos intégrées sont des visualisations illustratives. Utilisez « Utiliser ma vidéo » pour charger temporairement vos propres fichiers dans ce navigateur, sans transfert vers un serveur.</p></dialog>
-  <script src="app.js?v=hero-video-fix-1" defer></script>
+  <script src="app.js?v=video-posters-1" defer></script>
   <script src="traffic-content.js?v=video-placement-1" defer></script>
   <script src="adaptive-scenarios.js?v=alertes-cameras-1" defer></script>
   <script>

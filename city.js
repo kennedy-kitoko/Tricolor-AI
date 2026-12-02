@@ -8,7 +8,7 @@ function setPlayback(enabled) {
 }
 motion.hidden = false;
 motion.addEventListener("click", () => setPlayback(!heroVideo.hasAttribute("src")));
-setPlayback(!matchMedia("(prefers-reduced-motion: reduce)").matches);
+setPlayback(!heroVideo.hasAttribute('data-poster-first') && !matchMedia("(prefers-reduced-motion: reduce)").matches);
 
 const dialog = document.getElementById("image-dialog");
 const expanded = document.getElementById("image-expanded");
