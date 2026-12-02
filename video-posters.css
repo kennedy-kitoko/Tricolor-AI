@@ -6,10 +6,6 @@ iframe[data-poster-first]:not([src]) { visibility: hidden; }
 .traffic-video-poster:focus-visible { outline:3px solid #76b900; outline-offset:3px; }
 
 @media (min-width: 831px) {
-  .hero.hero-wide, .city-hero.hero-wide {
-    min-height: max(76svh, 56.25vw);
-  }
-
   .hero-wide .hero-visual, .hero-wide .city-hero-media {
     inset: 0;
   }
