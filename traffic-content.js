@@ -24,7 +24,9 @@
     const caption=document.createElement('span');caption.className='project-video-caption';caption.textContent=label+' · Lecture intégrée à la page';player.append(iframe,caption);return player;
   }
   const demonstrations=document.getElementById('demonstrations');
-  const showcase=document.createElement('section');showcase.className='container project-showcase';showcase.setAttribute('aria-label','Présentation vidéo de Traffic AI');showcase.append(createProjectVideo('Feux tricolores adaptatifs et coordination des carrefours','YwPzYcLB_Io'));demonstrations.before(showcase);
+  if (!document.querySelector('.traffic-video-showcase')) {
+    const showcase=document.createElement('section');showcase.className='container project-showcase';showcase.setAttribute('aria-label','Présentation vidéo de Traffic AI');showcase.append(createProjectVideo('Feux tricolores adaptatifs et coordination des carrefours','YwPzYcLB_Io'));demonstrations.before(showcase);
+  }
   const prototype=document.querySelector('[data-demo="detection"]');
   prototype.querySelector('.demo-media').replaceWith(createProjectVideo('VIDÉO ANNOTÉE / PROTOTYPE'));
   prototype.querySelector('.upload-label')?.remove();
