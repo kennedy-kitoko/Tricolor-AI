@@ -12,8 +12,6 @@
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="traffic-theme.css?v=city-hero-1">
   <link rel="stylesheet" href="brand-logo.css">
-  <link rel="stylesheet" href="incident-animation.css">
-  <link rel="stylesheet" href="incident-timing.css">
   <link rel="stylesheet" href="traffic-software.css">
   <link rel="stylesheet" href="intersection-demo.css">
   <title>Régulation adaptative · Traffic AI</title>
@@ -94,7 +92,7 @@
       <div class="coord-controls"><h3>Choisissez un mode</h3><div class="coord-buttons"><button type="button" data-coord="full" class="active"><span>01</span><strong>Coordonné</strong><small>Les intersections partagent l'information et considèrent l'aval.</small></button><button type="button" data-coord="semi"><span>02</span><strong>Semi-coordonné</strong><small>Une partie du réseau communique, d'autres carrefours restent autonomes.</small></button><button type="button" data-coord="solo"><span>03</span><strong>Isolé</strong><small>Chaque carrefour prend ses décisions sans échange avec les autres.</small></button></div><p id="coordExplanation">Les intersections échangent leur état et anticipent les arrivées pour limiter la propagation des files.</p></div></div>
     </div></section>
 
-    <section class="section traffic-protocol-section" id="traffic-protocol" data-phase-controls-first aria-labelledby="protocol-title">
+    <section class="section traffic-protocol-section" id="traffic-protocol" data-phase-controls-first data-hide-rule-animation aria-labelledby="protocol-title">
       <div class="container">
         <p class="kicker">TRAFFIC PROTOCOL / LES RÈGLES DE DÉCISION</p>
         <div class="section-heading"><h2 id="protocol-title">Une décision adaptative.<br><span>Des règles explicites.</span></h2><p class="subtle">Traffic AI propose des préférences de phase. Le protocole vérifie les contraintes, peut imposer un maintien ou une priorité, et encadre la phase finalement appliquée.</p></div>
@@ -113,46 +111,15 @@
       </div>
     </section>
 
-    <section class="incident-demo section" id="vehicule-arrete" aria-labelledby="incident-title" data-stage="approach">
+    <section class="section" id="vehicule-arrete" aria-labelledby="incident-title">
       <div class="container">
-        <div class="section-heading row-between">
-          <div><p class="kicker">TRAFFIC AI LIVE TRAFFIC / ÉVÉNEMENT EN DIRECT</p><h2 id="incident-title">Accident, panne ou arrêt imprévu ? Le système donne l’alerte.</h2></div>
-          <p class="subtle max-w">Après le délai de confirmation configuré — 6 secondes dans cette animation — Traffic AI signale le véhicule immobilisé au centre de contrôle pour aider à prévenir un embouteillage.</p>
+        <div class="section-heading">
+          <p class="kicker">SURVEILLANCE DU TRAFIC</p>
+          <h2 id="incident-title">Accident, panne ou arrêt imprévu ? Le système donne l’alerte.</h2>
+          <p class="subtle">La simulation montre comment un véhicule immobilisé déclenche une alerte transmise au système de gestion du trafic.</p>
         </div>
-        <div class="incident-layout">
-          <div class="incident-visual" aria-label="Animation conceptuelle : caméra sur le terre-plein central éclairant les voies à gauche et à droite, les autres véhicules continuent de circuler tandis qu’une voiture arrêtée est suivie, puis signalée après six secondes">
-            <div class="incident-visual-head"><span><i></i> LIVE TRAFFIC</span><span>CAMÉRA CENTRALE / AXE 04 <b class="mono">SIMULATION</b></span></div>
-            <svg class="incident-road" viewBox="0 0 1100 470" role="img" aria-labelledby="incident-svg-title incident-svg-desc">
-              <title id="incident-svg-title">Détection d’un véhicule arrêté sur une voie</title><desc id="incident-svg-desc">Vue du dessus d’une route à plusieurs voies. Une caméra détecte une voiture arrêtée, puis le panneau en amont indique la fermeture de la voie.</desc>
-              <defs><linearGradient id="incident-beam-left" x1="1" x2="0"><stop stop-color="var(--accent)" stop-opacity=".28"/><stop offset="1" stop-color="var(--accent)" stop-opacity=".015"/></linearGradient><linearGradient id="incident-beam-right" x1="0" x2="1"><stop stop-color="var(--accent)" stop-opacity=".28"/><stop offset="1" stop-color="var(--accent)" stop-opacity=".015"/></linearGradient></defs>
-              <rect width="1100" height="470" fill="#07090a"/><rect x="0" y="56" width="1100" height="350" rx="18" fill="#191c1e" stroke="#34383a"/>
-              <path d="M0 171H1100M0 288H1100" stroke="#fff" stroke-opacity=".45" stroke-dasharray="30 25" stroke-width="3"/><path d="M0 55H1100M0 406H1100" stroke="#fff" stroke-opacity=".7" stroke-width="4"/>
-              <path d="M0 112H1100M0 230H1100M0 347H1100" stroke="#fff" stroke-opacity=".13" stroke-width="2"/>
-              <g class="incident-camera"><path d="M550 212V246" stroke="#9ca3a4" stroke-width="8"/><path d="M538 224h25l-3 14h-19z" fill="#fff"/><circle cx="550" cy="231" r="4" fill="var(--accent)"/><path class="camera-beam beam-left" d="M550 231L0 56V406Z" fill="url(#incident-beam-left)"/><path class="camera-beam beam-right" d="M550 231L1100 56V406Z" fill="url(#incident-beam-right)"/><text x="570" y="220" fill="#fff" font-size="13">CCTV 04 · TERRE-PLEIN</text></g>
-              <g class="lane-sign"><path d="M835 0V73M1015 0V73M835 44H1015" stroke="#73797b" stroke-width="7"/><rect x="914" y="53" width="43" height="49" rx="5" fill="#101213" stroke="#71787a" stroke-width="3"/><path class="sign-x" d="m925 64 21 25m0-25-21 25" stroke="#fff" stroke-width="5"/><text class="sign-open" x="936" y="121" text-anchor="middle" fill="#fff" font-size="11">VOIE OUVERTE</text><text class="sign-closed" x="936" y="121" text-anchor="middle" fill="var(--accent)" font-size="11">VOIE FERMÉE</text></g>
-              <g class="vehicle car-1" transform="translate(80 72)"><rect width="60" height="27" rx="8" fill="#e7e9e9"/><rect x="13" y="4" width="29" height="19" rx="4" fill="#586064"/></g>
-              <g class="vehicle car-2" transform="translate(215 185)"><rect width="60" height="27" rx="8" fill="#b6c1c5"/><rect x="13" y="4" width="29" height="19" rx="4" fill="#454e52"/></g>
-              <g class="vehicle car-3" transform="translate(360 72)"><rect width="60" height="27" rx="8" fill="#e7e9e9"/><rect x="13" y="4" width="29" height="19" rx="4" fill="#586064"/></g>
-              <g class="vehicle car-4" transform="translate(90 245)"><rect width="64" height="29" rx="8" fill="#c8d0d2"/><rect x="14" y="4" width="32" height="21" rx="4" fill="#42494c"/></g>
-              <g class="vehicle car-5" transform="translate(305 245)"><rect width="64" height="29" rx="8" fill="#e7e9e9"/><rect x="14" y="4" width="32" height="21" rx="4" fill="#42494c"/></g>
-              <g class="vehicle car-6" transform="translate(535 245)"><rect width="64" height="29" rx="8" fill="#b8c4c7"/><rect x="14" y="4" width="32" height="21" rx="4" fill="#42494c"/></g>
-              <g class="stopped-car" transform="translate(410 128)"><rect width="73" height="32" rx="8" fill="#f4f5f5" stroke="var(--accent)" stroke-width="3"/><rect x="15" y="5" width="35" height="22" rx="5" fill="#4a5255"/><circle class="detection-ring" cx="36" cy="16" r="53" fill="none" stroke="var(--accent)" stroke-width="2"/><text class="vehicle-state-label" x="36" y="-15" text-anchor="middle" fill="var(--accent)" font-size="13" font-weight="700">VÉHICULE EN APPROCHE</text></g>
-              <g class="incident-alert"><rect x="695" y="186" width="205" height="55" rx="8" fill="#080a0a" stroke="var(--accent)"/><circle cx="712" cy="204" r="5" fill="var(--accent)"/><text x="726" y="208" fill="#fff" font-size="13" font-weight="700">Véhicule arrêté détecté</text><text x="710" y="228" fill="#bfc2c3" font-size="11">Voie 2 · caméra 04 · clip joint</text></g>
-              <g class="approach-warning"><text x="575" y="96" text-anchor="middle" fill="var(--accent)" font-size="11">ALERTE EN AMONT</text></g>
-              <g fill="#8d9395" font-size="12"><text x="18" y="88">SENS DE CIRCULATION →</text><text x="18" y="383">← SENS DE CIRCULATION</text></g>
-            </svg>
-            <div class="incident-live-caption"><span class="incident-live-dot"></span><span class="incident-caption-detect">Détection en cours · suivi de l’objet</span><span class="incident-caption-close">Voie signalée fermée · action simulée</span></div>
-          </div>
-          <aside class="incident-control" aria-live="polite">
-            <div class="incident-event-title"><span class="small-pill">ÉVÉNEMENT TRAFFIC AI</span><span class="incident-priority">PRIORITÉ ÉLEVÉE</span></div>
-            <h3 class="incident-heading">La caméra observe le trafic.</h3>
-            <div class="incident-event-data"><span>Événement</span><strong>Véhicule arrêté</strong><span>Localisation</span><strong>Voie 2 · caméra 04</strong><span>Temporisation</span><strong class="incident-delay">6 s · en attente</strong><span>Statut</span><strong class="incident-status">Observation du flux</strong></div>
-            <ol class="incident-actions"><li data-step="detect"><i>01</i><span><b>Détecter après temporisation</b><small>Confirmer l’arrêt après 6 secondes et conserver un clip de l’événement.</small></span></li><li data-step="close"><i>02</i><span><b>Signaler la voie</b><small>Transmettre une demande au système de gestion du trafic.</small></span></li><li data-step="dispatch"><i>03</i><span><b>Orienter une équipe</b><small>Partager la voie et la position avec la patrouille.</small></span></li><li data-step="history"><i>04</i><span><b>Analyser l’historique</b><small>Repérer les lieux où les arrêts se répètent.</small></span></li></ol>
-            <p class="incident-caveat">Démonstration conceptuelle : l’envoi réel aux panneaux, au centre de contrôle ou aux équipes dépend des intégrations et autorisations disponibles.</p>
-          </aside>
-        </div>
-        <div class="incident-bottom"><div><h3>Un flux vidéo. Plusieurs événements utiles.</h3><p>La même caméra peut aussi aider à repérer les débris, les files et les véhicules à contresens, sous réserve de validation des modèles sur ces situations.</p></div><div class="incident-tags"><span>Véhicule arrêté</span><span>Débris sur la chaussée</span><span>File inhabituelle</span><span>Contresens</span></div></div>
-        <div class="incident-footer"><p>Comment votre salle de contrôle est-elle informée aujourd’hui lorsqu’un véhicule s’immobilise sur une voie ?</p><button class="btn btn-outline" id="incidentToggle" type="button" aria-pressed="false">Mettre l’animation en pause</button></div>
+        <iframe src="simulation-trafic-cameras.html" title="Simulation des alertes routières par caméra" loading="lazy" style="display:block;width:100%;aspect-ratio:1450/576;border:0;border-radius:12px"></iframe>
+        <p><a class="text-link" href="simulation-trafic-cameras.html">Ouvrir la simulation en pleine page →</a></p>
       </div>
     </section>
 
@@ -172,7 +139,7 @@
   <dialog class="video-modal" id="videoDialog" aria-label="Lecture d'une démonstration"><div class="dialog-header"><div><strong id="dialogTitle">Démonstration Traffic AI</strong><small id="dialogSubtitle">Animation illustrative</small></div><button class="dialog-close" type="button" id="closeDialog" aria-label="Fermer la vidéo">×</button></div><video id="dialogVideo" controls playsinline></video><p>Les vidéos intégrées sont des visualisations illustratives. Utilisez « Utiliser ma vidéo » pour charger temporairement vos propres fichiers dans ce navigateur, sans transfert vers un serveur.</p></dialog>
   <script src="app.js?v=city-hero-1" defer></script>
   <script src="traffic-content.js" defer></script>
-  <script src="adaptive-scenarios.js?v=phase-controls-1" defer></script>
+  <script src="adaptive-scenarios.js?v=alertes-cameras-1" defer></script>
   <script>
     const phaseFrame = document.querySelector('#intersection-phases-demo');
     phaseFrame.addEventListener('load', () => {
@@ -183,6 +150,5 @@
       resize();
     });
   </script>
-  <script src="incident-animation.js" defer></script>
 </body>
 </html>

@@ -57,7 +57,7 @@
   const protocol = section.querySelector('.integrated-protocol');
   if (protocol && protocolSection.hasAttribute('data-phase-controls-first')) {
     protocol.prepend(phasePanel);
-    protocol.append(ruleDemo);
+    if (!protocolSection.hasAttribute('data-hide-rule-animation')) protocol.append(ruleDemo);
   }
   else if(intersectionConsole)intersectionConsole.after(phasePanel,ruleDemo);
   else{section.querySelector('.scenario-layout').after(phasePanel);phasePanel.after(ruleDemo)}
