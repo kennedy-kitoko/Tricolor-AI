@@ -105,3 +105,12 @@ dialog img{max-height:74vh;object-fit:contain}
 .alert-list h3{display:flex;align-items:center;gap:11px;min-height:32px}
 .alert-list .alert-icon{width:32px;height:32px;object-fit:contain;flex:0 0 32px}
 
+
+@media (min-width: 761px) {
+  .grid.map-captures {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+}
+@media (max-width: 760px) {
+  .grid.map-captures { grid-template-columns: minmax(0, 1fr); }
+}
