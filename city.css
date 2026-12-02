@@ -114,3 +114,6 @@ dialog img{max-height:74vh;object-fit:contain}
 @media (max-width: 760px) {
   .grid.map-captures { grid-template-columns: minmax(0, 1fr); }
 }
+
+.evidence.telegram-captures { width: 100%; }
+.telegram-captures img { aspect-ratio: auto; }
