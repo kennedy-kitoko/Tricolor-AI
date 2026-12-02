@@ -87,10 +87,13 @@
       </div>
     </section>
     
-    <section class="coordination section" id="coordination" aria-labelledby="coordination-title"><div class="container"><div class="section-heading row-between"><div><p class="kicker">05 / INTERSECTIONS CONNECTÉES</p><h2 id="coordination-title">Du carrefour isolé <span>au réseau coordonné.</span></h2></div><p class="subtle max-w">Une exploration interactive des trois modes de fonctionnement. Les animations sont conceptuelles, pas des simulations de performances mesurées.</p></div>
-      <div class="coord-layout"><div class="coord-visual" id="coordVisual" data-mode="full"><div class="city-grid"></div><svg viewBox="0 0 760 360" aria-hidden="true" preserveAspectRatio="none"><path class="artery" d="M95 182 C220 182 248 116 373 178 S540 253 664 169"/><path class="artery secondary" d="M215 53 Q330 170 373 178 T545 300"/><path class="data-stream" d="M95 182 C220 182 248 116 373 178 S540 253 664 169"/><path class="data-stream stream2" d="M215 53 Q330 170 373 178 T545 300"/></svg><span class="intersection intersection-a"><i></i><b>A</b></span><span class="intersection intersection-b"><i></i><b>B</b></span><span class="intersection intersection-c"><i></i><b>C</b></span><span class="city-car c1"></span><span class="city-car c2"></span><span class="coord-live"><span class="live-dot"></span> <span id="coordLive">COORDINATION COMPLÈTE</span></span><div class="coord-caption">RÉSEAU URBAIN <span>// VISUALISATION CONCEPTUELLE</span></div></div>
-      <div class="coord-controls"><h3>Choisissez un mode</h3><div class="coord-buttons"><button type="button" data-coord="full" class="active"><span>01</span><strong>Coordonné</strong><small>Les intersections partagent l'information et considèrent l'aval.</small></button><button type="button" data-coord="semi"><span>02</span><strong>Semi-coordonné</strong><small>Une partie du réseau communique, d'autres carrefours restent autonomes.</small></button><button type="button" data-coord="solo"><span>03</span><strong>Isolé</strong><small>Chaque carrefour prend ses décisions sans échange avec les autres.</small></button></div><p id="coordExplanation">Les intersections échangent leur état et anticipent les arrivées pour limiter la propagation des files.</p></div></div>
-    </div></section>
+    <section class="coordination section" id="coordination" aria-labelledby="coordination-title">
+      <div class="container">
+        <div class="section-heading"><h2 id="coordination-title">Du carrefour isolé <span>au réseau coordonné.</span></h2></div>
+        <iframe id="coordination-demo" src="coordination-entre-carrefours.html" title="Simulation de coordination entre carrefours" loading="lazy" style="display:block;width:100%;height:880px;border:0;border-radius:12px"></iframe>
+        <p><a class="text-link" href="coordination-entre-carrefours.html">Ouvrir la simulation en pleine page →</a></p>
+      </div>
+    </section>
 
     <section class="section traffic-protocol-section" id="traffic-protocol" data-phase-controls-first data-hide-rule-animation aria-labelledby="protocol-title">
       <div class="container">
@@ -141,7 +144,7 @@
   <script src="traffic-content.js" defer></script>
   <script src="adaptive-scenarios.js?v=alertes-cameras-1" defer></script>
   <script>
-    const phaseFrame = document.querySelector('#intersection-phases-demo');
+    for (const phaseFrame of document.querySelectorAll('#intersection-phases-demo, #coordination-demo')) {
     phaseFrame.addEventListener('load', () => {
       const body = phaseFrame.contentDocument?.body;
       if (!body) return;
@@ -149,6 +152,7 @@
       new ResizeObserver(resize).observe(body);
       resize();
     });
+    }
   </script>
 </body>
 </html>
