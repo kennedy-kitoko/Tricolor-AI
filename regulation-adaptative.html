@@ -129,8 +129,8 @@
     <section class="demos container" id="demonstrations" aria-labelledby="demo-title">
       <div class="section-heading row-between"><div><p class="kicker">À LA UNE / DÉMONSTRATIONS</p><h2 id="demo-title">Voir le projet <span>en action</span></h2></div><p class="subtle max-w">Une vidéo réellement traitée par notre application et une animation conceptuelle du réseau coordonné.</p></div>
       <div class="demo-grid">
-        <article class="demo-card" data-demo="detection"><div class="demo-media"><video id="videoDetection" src="assets/demo-detection.mp4" poster="assets/detections-aeriennes.jpg" muted loop playsinline preload="metadata" aria-label="Aperçu illustratif de la détection routière"></video><div class="media-tint"></div><button class="video-play" type="button" data-open-video="detection" aria-label="Lire la démonstration de détection"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M18 12 36 24 18 36Z" fill="currentColor"/></svg></button><span class="demo-flag">APERÇU ILLUSTRATIF</span><span class="demo-counter">01 / VISION</span></div><div class="demo-info"><div><h3>Détection et analyse du trafic</h3><p>Images routières réelles annotées, véhicules et piétons.</p></div><label class="upload-label">Utiliser ma vidéo<input type="file" accept="video/*" data-upload-video="detection"></label></div></article>
-        <article class="demo-card" data-demo="reseau"><div class="demo-media"><video id="videoReseau" src="assets/demo-reseau.mp4" poster="assets/preview-reseau.jpg" muted loop playsinline preload="metadata" aria-label="Animation conceptuelle de coordination des intersections"></video><div class="media-tint"></div><button class="video-play" type="button" data-open-video="reseau" aria-label="Lire la démonstration de coordination"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M18 12 36 24 18 36Z" fill="currentColor"/></svg></button><span class="demo-flag">SIMULATION CONCEPTUELLE</span><span class="demo-counter">02 / COORDINATION</span></div><div class="demo-info"><div><h3>Coordination à l'échelle de la ville</h3><p>Visualisation de la communication entre intersections.</p></div><label class="upload-label">Utiliser ma vidéo<input type="file" accept="video/*" data-upload-video="reseau"></label></div></article>
+        <article class="demo-card"><div class="demo-info"><div><p class="kicker">VIDÉO ANNOTÉE / PROTOTYPE</p><h3>Détection et analyse du trafic</h3><p>Lecture intégrée à la page</p></div></div><iframe src="https://www.youtube-nocookie.com/embed/W1xaCbhY2cA?playsinline=1" title="Vidéo annotée du prototype Traffic AI" loading="lazy" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen style="display:block;width:100%;aspect-ratio:16/9;border:0"></iframe></article>
+        <article class="demo-card"><div class="demo-info"><div><p class="kicker">SIMULATION CONCEPTUELLE · 02 / COORDINATION</p><h3>Coordination à l’échelle de la ville</h3><p>Visualisation de la communication entre intersections.</p><a class="text-link" href="animation-coordination-ville.html">Ouvrir l’animation en pleine page →</a></div></div><iframe id="city-coordination-demo" src="animation-coordination-ville.html" title="Animation de coordination à l’échelle de la ville" loading="lazy" style="display:block;width:100%;height:720px;border:0"></iframe></article>
       </div>
     </section>
 
@@ -144,7 +144,7 @@
   <script src="traffic-content.js" defer></script>
   <script src="adaptive-scenarios.js?v=alertes-cameras-1" defer></script>
   <script>
-    for (const phaseFrame of document.querySelectorAll('#intersection-phases-demo, #coordination-demo')) {
+    for (const phaseFrame of document.querySelectorAll('#intersection-phases-demo, #coordination-demo, #city-coordination-demo')) {
     phaseFrame.addEventListener('load', () => {
       const body = phaseFrame.contentDocument?.body;
       if (!body) return;
