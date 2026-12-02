@@ -120,7 +120,7 @@ if ('IntersectionObserver' in window && !window.matchMedia('(prefers-reduced-mot
       else target.pause();
     });
   }, {threshold:.28});
-  Object.values(videoEls).forEach(el => {el.muted=true;videoObserver.observe(el)});
+  Object.values(videoEls).filter(Boolean).forEach(el => {el.muted=true;videoObserver.observe(el)});
 }
 
 const cityHeroVideo = document.getElementById('city-hero-video');
