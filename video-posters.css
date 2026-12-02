@@ -10,3 +10,21 @@ iframe[data-poster-first]:not([src]) { visibility: hidden; }
     inset: 0;
   }
 }
+
+@media (min-width: 621px) {
+  .hero-home .hero-visual { inset: 0; }
+
+  .hero-home .hero-copy {
+    width: auto;
+    margin-inline: clamp(24px, 4.25vw, 80px);
+  }
+
+  .hero-home #hero-title {
+    max-width: 11ch;
+    font-size: clamp(3rem, 5.5vw, 6.2rem);
+  }
+
+  .hero-home::before {
+    background: linear-gradient(90deg, #fff 0%, #fff 20%, rgb(255 255 255 / .94) 30%, rgb(255 255 255 / .54) 43%, transparent 62%);
+  }
+}
