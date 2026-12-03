@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Traffic AI · Satellite Kinshasa</title>
+  <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/v3.17.0/mapbox-gl.css">
+  <link rel="stylesheet" href="/web/satellite.css?v=fiche-folium-1">
+  <link rel="stylesheet" href="/web/camera-popup.css">
+  <script src="https://api.mapbox.com/mapbox-gl-js/v3.17.0/mapbox-gl.js" defer></script>
+  <script src="/web/interface-portuguese.js?v=2" defer></script>
+  <script src="/web/interface-language.js?v=telegram-3" defer></script>
+  <script src="/web/satellite-language.js" defer></script>
+  <script src="/web/camera-alerts.js" defer></script>
+  <script src="/web/camera-popup.js" defer></script>
+  <script src="/web/satellite.js?v=langue-1" defer></script>
+</head>
+<body>
+  <header><div><strong>Traffic AI</strong><h1>Satellite · Kinshasa</h1></div><nav aria-label="Supervision"><select data-interface-language aria-label="Language"><option value="fr">Français</option><option value="en">English</option><option value="pt">Português</option></select><a href="/camera-map">Carte Folium</a><a href="/room">Salle de surveillance</a></nav></header>
+  <main>
+    <div id="map" aria-label="Carte satellite des caméras de Kinshasa"></div>
+    <aside>
+      <h2>Caméras</h2>
+      <label for="basemap">Fond de carte</label><select id="basemap"><option value="satellite">Satellite et routes</option><option value="streets">Plan routier</option></select> <button type="button" class="camera-row" id="view-mode" aria-pressed="false">Passer en 3D</button><p id="basemap-status" class="legend" role="status"></p><p id="status" role="status">Chargement de la carte…</p>
+      <label><input type="checkbox" id="heat" checked> Couche de congestion</label>
+      <p class="legend">Vert &lt; 80 % · Jaune ≥ 80 % · Rouge ≥ 100 % ou alerte</p>
+      <div id="cameras"></div>
+    </aside>
+  </main>
+</body>
+</html>

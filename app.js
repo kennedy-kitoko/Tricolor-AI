@@ -122,3 +122,16 @@ if ('IntersectionObserver' in window && !window.matchMedia('(prefers-reduced-mot
   }, {threshold:.28});
   Object.values(videoEls).forEach(el => {el.muted=true;videoObserver.observe(el)});
 }
+
+const cityHeroVideo = document.getElementById('city-hero-video');
+const cityHeroToggle = document.getElementById('city-hero-toggle');
+if (cityHeroVideo && cityHeroToggle) {
+  function setCityHeroPlaying(playing) {
+    if (playing) cityHeroVideo.src = cityHeroVideo.dataset.src;
+    else cityHeroVideo.removeAttribute('src');
+    cityHeroToggle.textContent = playing ? 'Arrêter la vidéo de fond' : 'Lire la vidéo de fond';
+  }
+  cityHeroToggle.hidden = false;
+  cityHeroToggle.addEventListener('click', () => setCityHeroPlaying(!cityHeroVideo.hasAttribute('src')));
+  setCityHeroPlaying(!window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}

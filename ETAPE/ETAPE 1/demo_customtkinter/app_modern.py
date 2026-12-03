@@ -72,7 +72,7 @@ class ModernDemo(Demo):
         self.map_center_lat = -4.325
         self.map_center_lon = 15.322
         self.map_location_path = self.config_path.parent / "camera_location.json"
-        self._map_live_dir = Path("/tmp/tricolor-map")
+        self._map_live_dir = Path(os.environ.get("TRICOLOR_MAP_LIVE_DIR", "/tmp/tricolor-map"))
         self._map_live_state_path = self._map_live_dir / "live.json"
         self._map_live_frame_path = self._map_live_dir / "frame.jpg"
         self._map_live_last_published = 0.0
@@ -903,6 +903,7 @@ class ModernDemo(Demo):
                 ("warning", self.forbidden_zone_alerts),
                 ("wrong_way", self.line_wrong_way_alerts),
                 ("wait", self.zone_wait_alerts),
+                ("slowdown", self.slowdowns.alerts),
             ):
                 for key, event in events.items():
                     event_key = str(event.get("event_key", key))
@@ -941,6 +942,7 @@ class ModernDemo(Demo):
                 "forbidden_approaches": sum(event.get("type") == "APPROCHE ZONE INTERDITE" for event in self.forbidden_zone_alerts.values()),
                 "wrong_way_alerts": int(len(self.line_wrong_way_alerts)),
                 "zone_wait_alerts": len(self.zone_wait_alerts),
+                "slowdown_alerts": len(self.slowdowns.alerts),
                 "incidents": incidents,
                 "fps": round(float(self.processing_fps), 1),
                 "gpu": int(self.gpu_util),

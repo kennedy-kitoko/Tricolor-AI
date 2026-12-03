@@ -1,12 +1,13 @@
 FROM tricolorai:backend
 
+RUN python -m pip install --no-cache-dir --no-deps ultralytics==8.4.224 onnxruntime-gpu==1.26.0 shapely==2.1.2
+
 RUN python -m pip install --no-cache-dir --upgrade \
-    ultralytics==8.4.211 \
     PyNvVideoCodec==2.2.4 \
     streamlit==1.67.0 \
     streamlit-webrtc==0.79.1 \
     av==18.1.0
 
 WORKDIR /app
-COPY app.py web_app.py zones_videotraffic.json ./
+COPY traffic_plate.py app.py web_app.py zones_videotraffic.json ./
 CMD ["python", "app.py"]

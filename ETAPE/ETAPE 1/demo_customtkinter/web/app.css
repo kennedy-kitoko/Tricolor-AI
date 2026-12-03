@@ -152,3 +152,6 @@ body[data-accent="yellow"] .pulse,body[data-accent="yellow"] .live-tag i{box-sha
 .traffic-brand-logo{width:36px;height:43px;object-fit:contain;flex:none}
 
 #apply-zone-settings[hidden] { display: none; }
+ #speed-calibration-details { flex: 1 0 100%; min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 12px; } #speed-calibration-details[hidden] { display: none; }
+
+#navigation a.nav-item { text-decoration:none; }

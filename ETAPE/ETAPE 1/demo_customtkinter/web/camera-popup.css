@@ -1,0 +1,29 @@
+.kv{display:grid;grid-template-columns:1fr auto;gap:5px;margin:11px 0}
+.kv span:nth-child(odd){color:var(--muted)}
+.rule{height:1px;background:var(--line);margin:12px 0}
+.popup-title{font-weight:700;font-size:15px}
+.popup-meta{color:var(--muted);font-size:12px;margin:4px 0 8px}
+.popup-preview{width:100%;aspect-ratio:16/9;object-fit:cover;background:#080b09;border-radius:6px}
+.popup-buttons{display:flex;gap:7px;margin-top:9px}
+.popup-buttons a,.popup-buttons button{flex:1;min-width:0;text-align:center;padding:8px 6px;border-radius:7px;background:#26362d;color:var(--text);text-decoration:none;font-size:12px;font-weight:650;border:0;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px}
+.popup-buttons .configure-button{background:linear-gradient(135deg,#8dff00,#58d900);color:#102009;box-shadow:0 3px 12px #72f00042}
+.popup-buttons .delete-button{background:#421f22;color:#ffb3b5;border:1px solid #793439;flex:0 0 auto;padding:8px 10px}
+.camera-icon{width:17px;height:17px;flex:none}
+.state-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px}
+.state-dot.green{background:#72f000}
+.state-dot.yellow{background:#ffd43b}
+.state-dot.red{background:#ff4248}
+.state-dot.gray{background:#88938b}
+.status-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:99px;background:#202a23;font-size:11px;font-weight:750}
+.status-pill.alert{color:#ff7277;background:#421f22}
+.status-pill.warning{color:#ffe176;background:#423819}
+.status-pill.normal{color:#a7ff62;background:#1b3513}
+.status-pill.unknown{color:#a2ada5}
+.map-preview-layout{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:8px;align-items:start;width:100%;min-width:0;margin-top:8px}
+.map-preview-layout .popup-preview{display:block;width:100%;min-width:0;max-width:100%;margin:0;object-fit:contain}
+.map-incident-list{min-width:0;display:grid;gap:6px;max-height:215px;overflow:auto}
+.map-incident{background:#222924;border:1px solid #553739;border-radius:5px;padding:5px;min-width:0}
+.map-incident div{display:flex;align-items:center;gap:4px}
+.map-incident small{display:block;color:var(--muted)}
+.map-incident-image{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;margin:4px 0;border-radius:3px}
+@media(max-width:560px){.map-preview-layout{grid-template-columns:minmax(0,1fr)}}

@@ -24,9 +24,11 @@ import torch
 import supervision as sv
 
 from traffic_capture import CAMERA_PREFIX, VIDEO_EXTENSIONS, discover_camera_sources, open_video_capture
+from traffic_slowdown import LaneSlowdown, SlowdownMonitor
+from traffic_plate import PlateOCR
 from traffic_models import (
     AdaptiveConfig, DIRECTIONS, LineMetrics, NO_ZONES, ProcessingReport, SourceSpec,
-    ZoneMetrics, ZoneProfile, ZoneWaitAlert, approach_polygons,
+    ZoneMetrics, ZoneProfile, ZoneWaitAlert, approach_polygons, read_interface_language, telegram_alert_caption,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -91,30 +93,31 @@ class TrafficIconAnnotator:
         self.directory = Path(__file__).resolve().parent / "web" / "icons"
         factory = getattr(sv, "IconAnnotator", None)
         self.annotator = factory(icon_resolution_wh=(size, size)) if factory else None
-        self.images: dict[str, np.ndarray] = {}
+        self.images: dict[tuple[str, int], np.ndarray] = {}
 
-    def annotate(self, frame: np.ndarray, detections: sv.Detections, keys: list[str], *, keep_visible: bool = False) -> np.ndarray:
+    def annotate(self, frame: np.ndarray, detections: sv.Detections, keys: list[str], *, keep_visible: bool = False, size: int | None = None) -> np.ndarray:
         paths = [self.directory / f"{key}.png" for key in keys]
         if not paths or any(not path.is_file() for path in paths):
             return frame
-        if self.annotator is not None and not keep_visible:
+        if self.annotator is not None and not keep_visible and size is None:
             return self.annotator.annotate(frame, detections, icon_path=[str(path) for path in paths])
+        size = self.size if size is None else size
         height, width = frame.shape[:2]
         for box, path in zip(detections.xyxy, paths):
-            key = path.stem
+            key = (path.stem, size)
             if key not in self.images:
                 sprite = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
                 if sprite is None or sprite.ndim != 3 or sprite.shape[2] != 4:
                     continue
-                self.images[key] = cv2.resize(sprite, (self.size, self.size), interpolation=cv2.INTER_AREA)
+                self.images[key] = cv2.resize(sprite, (size, size), interpolation=cv2.INTER_AREA)
             sprite = self.images[key]
-            x = round((box[0] + box[2]) / 2 - self.size / 2)
-            y = round(box[1]) - self.size
-            if keep_visible and width >= self.size and height >= self.size:
-                x = min(max(0, x), width - self.size)
-                y = min(max(0, y), height - self.size)
+            x = round((box[0] + box[2]) / 2 - size / 2)
+            y = round(box[1]) - size
+            if keep_visible and width >= size and height >= size:
+                x = min(max(0, x), width - size)
+                y = min(max(0, y), height - size)
             left, top = max(0, x), max(0, y)
-            right, bottom = min(width, x + self.size), min(height, y + self.size)
+            right, bottom = min(width, x + size), min(height, y + size)
             if right <= left or bottom <= top:
                 continue
             overlay = sprite[top-y:bottom-y, left-x:right-x]
@@ -150,6 +153,10 @@ class Demo(ctk.CTk):
         self.tracker = None
         self.tracked_for_click = None
         self.crop_click_enabled = ctk.BooleanVar(value=False)
+        data_dir = Path(os.environ.get("TRICOLOR_DATA_DIR", "/data"))
+        plate_engine = data_dir / "license-plate-detector.engine"
+        default_plate_model = plate_engine if plate_engine.is_file() else data_dir / "license-plate-detector.pt"
+        self.plate_ocr = PlateOCR(Path(os.environ.get("TRICOLOR_PLATE_MODEL", str(default_plate_model))))
         self.selected_track_id = None
         self.crop_size = (300, 220)
         self.zones = {d: {"in": [], "out": []} for d in DIRECTIONS}
@@ -184,6 +191,7 @@ class Demo(ctk.CTk):
         self.report_fps_samples = 0
         self.report_object_peak = 0
         self.report_started_at = None
+        self.report_finished = False
         self.last_processing_report = None
         self.custom_zone_detectors = {}
         self.count_lines = {}
@@ -239,6 +247,8 @@ class Demo(ctk.CTk):
             os.environ.get("TRICOLOR_TELEGRAM_CONFIG", str(self.config_path.parent / "telegram.json"))
         )
         config = self.read_control_config()
+        self.slowdowns = SlowdownMonitor()
+        self.slowdown_heatmap_opacity_by_source = config.slowdown_heatmap_opacity_by_source.copy()
         self.person_blur_by_source = config.person_blur_by_source.copy()
         self.zone_vehicle_threshold_var.set(str(config.max_vehicles))
         self.forbidden_threshold_var.set(str(config.stationary_alert_delay))
@@ -755,6 +765,7 @@ class Demo(ctk.CTk):
             show_traces=bool(self.show_traces.get()),
             show_speed_labels=bool(self.show_speed_labels.get()),
             crop_click_enabled=bool(self.crop_click_enabled.get()),
+            slowdown_heatmap_opacity_by_source=self.slowdown_heatmap_opacity_by_source,
             person_blur_by_source=self.person_blur_by_source,
         )
 
@@ -838,7 +849,7 @@ class Demo(ctk.CTk):
     def active_object_alerts(self) -> list[dict]:
         return [alert for group in (
             self.stationary_alerts, self.forbidden_zone_alerts,
-            self.line_wrong_way_alerts, self.zone_wait_alerts,
+            self.line_wrong_way_alerts, self.zone_wait_alerts, self.slowdowns.alerts,
         ) for alert in group.values()]
 
     def due_telegram_alerts(self) -> list[dict]:
@@ -1010,6 +1021,10 @@ class Demo(ctk.CTk):
                     state["pending"] = False
                 self.telegram_queue.task_done()
 
+    def telegram_language(self) -> str:
+        path = Path(os.environ.get("TRICOLOR_INTERFACE_LANGUAGE_PATH", str(self.config_path.parent / "interface-language")))
+        return read_interface_language(path)
+
     def send_stop_telegram(self, payload: dict) -> None:
         alert = payload["alert"]
         if alert.get("kind") in {"capacity-frame", "capacity-zone", "capacity-parking"}:
@@ -1018,30 +1033,7 @@ class Demo(ctk.CTk):
         crop = self.make_stop_crop(payload["source_frame"], alert)
         crop_bytes = self.encode_jpeg(crop)
         full_bytes = self.encode_jpeg(payload["annotated_frame"])
-        event_details = (
-            f"Sens inverse détecté sur la ligne {alert.get('line', '')}."
-            if alert.get("type") == "SENS INVERSE"
-            else f"Présence : {alert['seconds']:.1f} s · seuil : {alert['threshold_s']:g} s."
-            if alert.get("type") == "ATTENTE MAXIMALE ATTEINTE"
-            else f"{'Présence interdite' if alert.get('type') == 'ZONE INTERDITE' else 'Proximité interdite' if alert.get('type') == 'APPROCHE ZONE INTERDITE' else 'Immobilité'} : {float(alert['seconds']):.1f} s"
-        )
-        if alert.get("type") == "APPROCHE ZONE INTERDITE" and alert.get("distance_m") is not None:
-            event_details += f" · Distance estimée : {alert['distance_m']:g} m"
-        pictogram = {"VEHICULE IMMOBILE": "🛑", "SENS INVERSE": "⛔", "ATTENTE MAXIMALE ATTEINTE": "⏳", "APPROCHE ZONE INTERDITE": "⚠️", "ZONE INTERDITE": "☠️"}.get(alert.get("type"), "⚠️")
-        caption = (
-            f"{pictogram} {alert.get('type', 'VÉHICULE IMMOBILE')}\n"
-            f"Caméra : {payload['camera']}\n"
-            f"Lieu : {payload['location']}\n"
-            f"Zone : {alert['zone']}\n"
-            f"Classe : {alert['class']}\n"
-            f"{event_details}\n"
-            f"Heure : {payload['timestamp']}\n"
-            + (
-                f"Rappel automatique toutes les {payload['reminder_interval']} s tant que l’événement reste visible."
-                if payload["automatic"]
-                else "Alerte déclenchée manuellement."
-            )
-        )
+        caption = telegram_alert_caption(payload, self.telegram_language())
         media = [
             {"type": "photo", "media": "attach://stop_crop.jpg", "caption": caption},
             {"type": "photo", "media": "attach://full_frame.jpg"},
@@ -1062,16 +1054,9 @@ class Demo(ctk.CTk):
 
     def send_capacity_telegram(self, payload: dict) -> None:
         alert = payload["alert"]
-        pictogram = {"capacity-frame": "🔴", "capacity-zone": "🔶", "capacity-parking": "🅿️"}[alert["kind"]]
         image_name = Path(alert["image"]).name
         directory = Path(os.environ.get("TRICOLOR_EXPORT_DIR", "/exports")) / "alertes"
-        caption = (
-            f"{pictogram} {alert['type']}\n"
-            f"Caméra : {payload['camera']}\nLieu : {payload['location']}\n"
-            f"Zone : {alert['zone']}\n"
-            f"Occupation : {alert['present']} / {alert['capacity']} véhicules\n"
-            f"Heure : {payload['timestamp']}"
-        )
+        caption = telegram_alert_caption(payload, self.telegram_language())
         with (directory / image_name).open("rb") as photo:
             response = requests.post(
                 f"https://api.telegram.org/bot{payload['token']}/sendPhoto",
@@ -1197,7 +1182,7 @@ class Demo(ctk.CTk):
         export_dir = Path(os.environ.get("TRICOLOR_EXPORT_DIR", "/data/outputs"))
         export_dir.mkdir(parents=True, exist_ok=True)
         stem = Path(self.source).stem if self.source else "video"
-        timestamp = time.strftime("%Y%m%d_%H%M%S")
+        timestamp = time.strftime("%Y%m%d_%H%M%S_%f")
         self.recording_path = export_dir / f"{stem}_traitee_{timestamp}.mp4"
         height, width = self.frame.shape[:2]
         fourcc = cv2.VideoWriter_fourcc(*"mp4v")
@@ -1250,6 +1235,7 @@ class Demo(ctk.CTk):
                 for name, metrics in self.custom_zone_metrics.items()
             ],
             "parking": {name: self.parking_snapshot(name) for name in sorted(self.parking_zones)},
+            "slowdowns": {name: lane.report() for name, lane in self.slowdowns.lanes.items()},
             "events": self.report_event_history,
             "summary": {"total_crossings": int(self.total_crossed_vehicles),
                         "average_traversal_seconds": round(float(self.average_traversal_seconds), 2),
@@ -1262,7 +1248,7 @@ class Demo(ctk.CTk):
                         "wrong_way_events": sum(event.get("type") == "SENS INVERSE" for event in self.report_event_history)},
         }
         report = ProcessingReport.model_validate(report).model_dump(mode="json")
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         stem = Path(str(self.source or "video")).stem[:80]
         destination = report_dir / f"{stem}_rapport_{stamp}.json"
         destination.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1298,6 +1284,7 @@ class Demo(ctk.CTk):
         destination.with_suffix(".md").write_text("\n".join(lines) + "\n", encoding="utf-8")
         self.last_processing_report = str(destination)
         self.status.set(f"Rapport de traitement enregistré : {destination.name}")
+        self.report_finished = True
         return destination
 
     def stop_recording(self):
@@ -1622,94 +1609,160 @@ class Demo(ctk.CTk):
         else:
             self.status.set("Mode intersection : sélectionnez N, S, E ou O et in/out.")
 
-    def add_selected_crop(self, image, detections):
-        """Affiche l’objet sélectionné dans un panneau agrandi en bas à droite."""
-        alert_crop = any(alert["track_id"] == self.selected_track_id for alert in self.stationary_alerts.values())
-        if alert_crop:
-            return image
-        if (not self.crop_click_enabled.get() and not alert_crop) or self.selected_track_id is None:
-            return image
-        if detections is None or detections.tracker_id is None:
-            return image
-        indexes = [i for i, tid in enumerate(detections.tracker_id) if int(tid) == self.selected_track_id]
-        if not indexes:
-            self.selected_track_id = None
-            return image
-        x1, y1, x2, y2 = map(int, detections.xyxy[indexes[0]])
-        h, w = image.shape[:2]
-        pad = max(8, round(max(x2 - x1, y2 - y1) * .08))
-        crop = image[max(0, y1 - pad):min(h, y2 + pad), max(0, x1 - pad):min(w, x2 + pad)]
-        if crop.size == 0:
-            return image
-        margin = max(8, round(min(h, w) * .016))
-        panel_w = min(w - 2 * margin, max(140, round(w * .40)))
-        panel_h = min(h - 2 * margin, max(116, round(h * .58)))
-        header = max(23, round(h * .042))
-        inset = 6
-        if panel_w <= 2 * inset or panel_h <= header + 2 * inset:
-            return image
-        ch, cw = crop.shape[:2]
-        scale = min((panel_w - 2 * inset) / cw, (panel_h - header - 2 * inset) / ch)
-        crop = cv2.resize(crop, (max(1, round(cw * scale)), max(1, round(ch * scale))),
-                          interpolation=cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA)
+    @staticmethod
+    def crop_alert_style(alert_type):
+        return {
+            "VEHICULE IMMOBILE": ("Vehicule immobilise", "stop"),
+            "ZONE INTERDITE": ("Zone interdite", "warning"),
+            "APPROCHE ZONE INTERDITE": ("Approche zone interdite", "zone-approach"),
+            "SENS INVERSE": ("Sens inverse", "wrong_way"),
+            "ATTENTE MAXIMALE ATTEINTE": ("Attente maximale atteinte", "wait"),
+            "RALENTISSEMENT PERSISTANT": ("Ralentissement persistant", "capacity-frame"),
+        }.get(alert_type, (alert_type.capitalize(), "warning"))
 
-        ox, oy = w - panel_w - margin, h - panel_h - margin
-        image[oy:oy + panel_h, ox:ox + panel_w] = (16, 21, 25)
-        zx = ox + (panel_w - crop.shape[1]) // 2
-        zy = oy + header + (panel_h - header - crop.shape[0]) // 2
-        image[zy:zy + crop.shape[0], zx:zx + crop.shape[1]] = crop
-        accent = (0, 240, 114)
-        cv2.rectangle(image, (ox, oy), (ox + panel_w - 1, oy + panel_h - 1), accent, 3, cv2.LINE_AA)
-        cv2.putText(image, f"Suivi #{self.selected_track_id}", (ox + 10, oy + header - 6),
-                    cv2.FONT_HERSHEY_SIMPLEX, min(.78, max(.48, header / 46)),
-                    (255, 255, 255), 2, cv2.LINE_AA)
-        return image
+    PLATE_ALERT_TYPES = {"VEHICULE IMMOBILE", "ZONE INTERDITE", "SENS INVERSE", "ATTENTE MAXIMALE ATTEINTE"}
 
-    def add_stationary_alert_crop(self, image):
-        """Affiche chaque objet immobile dans sa propre vignette de crop."""
-        if not self.stationary_alerts:
-            return image
-        h, w = image.shape[:2]
-        alerts = sorted(self.stationary_alerts.values(), key=lambda alert: alert["track_id"])
-        crop_source = image.copy()
-        count = len(alerts)
-        columns = 1 if count == 1 else (2 if count <= 4 else 3)
-        rows = math.ceil(count / columns)
-        margin, gap = 8, 8
-        panel_w = min(480 if count == 1 else 420, (w - 2 * margin - (columns - 1) * gap) // columns)
-        panel_h = min(320 if count == 1 else 260, (h - 2 * margin - (rows - 1) * gap) // rows)
-        if panel_w < 80 or panel_h < 70:
-            return image
-        header_h = min(30, max(22, panel_h // 5))
-        view_w, view_h = panel_w - 8, panel_h - header_h - 8
-
-        for index, alert in enumerate(alerts):
-            x1, y1, x2, y2 = map(int, alert["box"])
-            pad_x = max(12, int((x2 - x1) * 0.45))
-            pad_y = max(12, int((y2 - y1) * 0.45))
-            x1, x2 = max(0, x1 - pad_x), min(w, x2 + pad_x)
-            y1, y2 = max(0, y1 - pad_y), min(h, y2 + pad_y)
-            crop = crop_source[y1:y2, x1:x2]
-            if crop.size == 0:
+    def submit_plate_crops(self, source, detections, model_names):
+        for alert in self.active_object_alerts():
+            if alert.get("type") not in self.PLATE_ALERT_TYPES:
                 continue
-            scale = min(view_w / crop.shape[1], view_h / crop.shape[0])
-            zoom = cv2.resize(
-                crop,
-                (max(1, int(crop.shape[1] * scale)), max(1, int(crop.shape[0] * scale))),
-                interpolation=cv2.INTER_CUBIC if scale >= 1 else cv2.INTER_AREA,
-            )
-            column, row = index % columns, index // columns
-            ox = margin + column * (panel_w + gap)
-            oy = margin + row * (panel_h + gap)
-            image[oy:oy + panel_h, ox:ox + panel_w] = (18, 18, 18)
-            image[oy:oy + header_h, ox:ox + panel_w] = (30, 30, 220)
-            badge_center = ox + panel_w // 2
-            badge_box = np.asarray([[badge_center - 1, oy + header_h + 2, badge_center + 1, oy + header_h + 4]], dtype=float)
-            image = self.stop_panel_icons.annotate(image, sv.Detections(xyxy=badge_box), ["stop"])
-            zx, zy = ox + 4, oy + header_h + 4
-            image[zy:zy + zoom.shape[0], zx:zx + zoom.shape[1]] = zoom
-            cv2.rectangle(image, (ox, oy), (ox + panel_w - 1, oy + panel_h - 1), (30, 30, 245), 3)
+            track, box = alert.get("track_id"), alert.get("box")
+            if track is not None and box is not None and canonical_class_name(alert.get("class")) in VEHICLES:
+                self.plate_ocr.submit(int(track), source, box)
+
+        track = self.selected_track_id
+        if track is None or not self.crop_click_enabled.get() or detections.tracker_id is None:
+            return
+        indices = np.flatnonzero(detections.tracker_id == track)
+        if not len(indices):
+            return
+        index = int(indices[0])
+        names = detections.data.get("class_name")
+        if names is not None:
+            class_name = names[index]
+        elif detections.class_id is not None:
+            class_name = model_names[int(detections.class_id[index])]
+        else:
+            return
+        if canonical_class_name(class_name) in VEHICLES:
+            self.plate_ocr.submit(int(track), source, detections.xyxy[index])
+
+
+    def add_object_crops(self, image, source, detections, class_names, alerts):
+        track_id = self.selected_track_id
+        entries = [
+            (alert["track_id"], alert.get("class") or "objet", alert["box"], alert.get("type"))
+            for alert in alerts if alert.get("box") is not None and alert.get("track_id") is not None
+        ]
+        if track_id is not None and self.crop_click_enabled.get() and detections.tracker_id is not None:
+            indices = np.flatnonzero(detections.tracker_id == track_id)
+            if not len(indices):
+                self.selected_track_id = None
+            elif all(entry[0] != track_id for entry in entries):
+                index = int(indices[0])
+                entries.append((track_id, canonical_class_name(class_names[index]) or "objet",
+                                detections.xyxy[index], None))
+
+        h, w = image.shape[:2]
+        if not entries or w < 300 or h < 180:
+            return image
+        margin = max(8, round(min(h, w) * .018))
+        panel_w = min(w - 2 * margin, max(280, round(w * .61)))
+        panel_h = min(h - 2 * margin, max(160, round(h * .41)))
+        visible = min(len(entries), max(1, min(2, (h - margin) // (panel_h + margin))))
+        start = int(time.monotonic() // 3) * visible if len(entries) > visible else 0
+        for index in range(visible):
+            tid, class_name, box, alert_type = entries[(start + index) % len(entries)]
+            x1, y1, x2, y2 = map(int, box)
+            pad = max(8, round(max(x2 - x1, y2 - y1) * .12))
+            crop = source[max(0, y1 - pad):min(h, y2 + pad), max(0, x1 - pad):min(w, x2 + pad)]
+            if crop.size:
+                ox = w - panel_w - margin
+                oy = h - (index + 1) * (panel_h + margin)
+                panel = image[oy:oy + panel_h, ox:ox + panel_w]
+                self.draw_object_crop_panel(panel, crop, tid, class_name, alert_type)
         return image
+
+    def draw_object_crop_panel(self, panel, crop, track_id, class_name, alert_type):
+        panel_h, panel_w = panel.shape[:2]
+        cut = max(8, round(panel_h * .09))
+        inset = cut + 4
+        right, bottom = panel_w - 1, panel_h - 1
+        outline = np.array([
+            (0, cut), (cut, 0), (right * 43 // 100, 0),
+            (right * 47 // 100, cut), (right * 66 // 100, cut),
+            (right * 70 // 100, 0), (right - cut, 0), (right, cut),
+            (right, bottom - cut), (right - cut, bottom),
+            (right * 27 // 100, bottom), (right * 24 // 100, bottom - cut),
+            (cut, bottom - cut), (0, bottom - 2 * cut),
+        ], dtype=np.int32)
+        mask = np.zeros(panel.shape[:2], dtype=np.uint8)
+        cv2.fillPoly(mask, [outline], 255)
+        red = np.full_like(panel, (12, 13, 120))
+        cv2.addWeighted(panel, .15, red, .85, 0, dst=red)
+        cv2.copyTo(red, mask, panel)
+        border = (238, 241, 255)
+        cv2.polylines(panel, [outline], True, border, max(1, cut // 8), cv2.LINE_AA)
+
+        photo_w, photo_h = round(panel_w * .48) - inset, panel_h - 2 * inset - cut // 2
+        photo = panel[inset:inset + photo_h, inset:inset + photo_w]
+        photo[:] = (19, 19, 32)
+        ch, cw = crop.shape[:2]
+        scale = min(photo_w / cw, photo_h / ch)
+        zoom = cv2.resize(crop, (max(1, round(cw * scale)), max(1, round(ch * scale))),
+                          interpolation=cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA)
+        zx, zy = (photo_w - zoom.shape[1]) // 2, (photo_h - zoom.shape[0]) // 2
+        photo[zy:zy + zoom.shape[0], zx:zx + zoom.shape[1]] = zoom
+        cv2.rectangle(panel, (inset, inset), (inset + photo_w, inset + photo_h), border, 1, cv2.LINE_AA)
+
+        text_x = inset + photo_w + max(10, cut)
+        text_right = panel_w - inset
+        header_y = inset + max(3, cut // 3)
+        header_h = max(26, round(panel_h * .20))
+        cv2.rectangle(panel, (text_x, header_y), (text_right, header_y + header_h), (27, 27, 224), -1)
+        cv2.rectangle(panel, (text_x, header_y), (text_right, header_y + header_h), border, 1, cv2.LINE_AA)
+        for x in (text_x, text_right):
+            for y in (header_y, header_y + header_h):
+                size = max(2, cut // 5)
+                cv2.rectangle(panel, (x - size, y - size), (x + size, y + size), border, -1)
+
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        speed = self.track_speeds.get(track_id)
+        if speed and speed[1] == "km/h":
+            prefix = "~" if self.speed_calibration.get("approximate") else ""
+            speed_label = f"Vitesse : {prefix}{speed[0]:.1f} km/h"
+        else:
+            speed_label = "Vitesse indisponible"
+        now = datetime.now().astimezone()
+        identity = f"ID: {track_id}  |  {class_name.capitalize()}"
+        rows = [(identity, header_y + round(header_h * .70), 1.1)]
+        if alert_type:
+            title, icon = self.crop_alert_style(alert_type)
+            icon_size = min(header_h - 4, max(12, cut * 2))
+            center = text_x + icon_size // 2 + 6
+            base = header_y + (header_h + icon_size) // 2
+            self.traffic_icons.annotate(
+                panel, sv.Detections(xyxy=np.asarray([[center, base, center + 1, base + 1]], dtype=float)),
+                [icon], keep_visible=True, size=icon_size,
+            )
+            rows = [(title, rows[0][1], 1.0), (identity, round(panel_h * .47), .95)]
+        rows.extend([
+            (speed_label, round(panel_h * (.64 if alert_type else .54)), .90),
+            (f"Capture : {now:%H:%M:%S %Z}", round(panel_h * .81), .80),
+        ])
+        if canonical_class_name(class_name) in VEHICLES and (not alert_type or alert_type in self.PLATE_ALERT_TYPES):
+            plate_label = self.plate_ocr.label(int(track_id))
+            if plate_label:
+                rows.append((plate_label, round(panel_h * .92), .72))
+        text_padding = max(6, cut // 2)
+        for index, (label, y, emphasis) in enumerate(rows):
+            left = text_x + text_padding + (icon_size + 5 if alert_type and index == 0 else 0)
+            available = text_right - left - text_padding
+            thickness = max(1, round(panel_h / 112))
+            text_width = cv2.getTextSize(label, font, 1, thickness)[0][0]
+            text_scale = min(panel_h / 200 * emphasis, available / max(text_width, 1))
+            cv2.putText(panel, label, (left, y), font, text_scale, border,
+                        thickness, cv2.LINE_AA)
 
     def finish(self):
         if self.drawing_line.get():
@@ -1793,9 +1846,6 @@ class Demo(ctk.CTk):
                 self.draft = []
                 self.draw()
                 return
-            if self.forbidden_zone_mode.get():
-                for class_name in self.class_selection:
-                    self.class_selection[class_name].set(True)
             self.zones_enabled = True
             features = []
             if named_feature:
@@ -1914,13 +1964,6 @@ class Demo(ctk.CTk):
                 # Anciens profils : une zone était nommée par défaut, sauf
                 # celles explicitement marquées interdites.
                 self.named_zone_names = set(self.custom_zones) - self.forbidden_zone_names - self.parking_zones
-            if self.forbidden_zone_names:
-                # Une zone interdite doit pouvoir voir les classes permises
-                # comme les classes exclues, même si le filtre global était
-                # précédemment réglé sur un sous-ensemble.
-                for class_name in set(self.class_selection) | set(DETECTABLE_CLASSES):
-                    if class_name in self.class_selection:
-                        self.class_selection[class_name].set(True)
             self.stationary_thresholds = {str(name): float(value) for name, value in data.get("stationary_thresholds", {}).items()}
             self.zone_vehicle_thresholds = {str(name): int(value) for name, value in data.get("zone_vehicle_thresholds", {}).items()}
             self.forbidden_distance_px = dict(data.get("forbidden_distance_px", {}))
@@ -1963,6 +2006,9 @@ class Demo(ctk.CTk):
             messagebox.showerror("Zones", str(exc))
 
     def reset(self):
+        self.plate_ocr.clear()
+        self.slowdowns.clear()
+        self.heat_map_annotator = sv.HeatMapAnnotator()
         self.report_line_passages.clear()
         self.parking_active.clear()
         self.parking_visits.clear()
@@ -2134,6 +2180,7 @@ class Demo(ctk.CTk):
         self.gpu_util = 0
         self.perf_history.clear()
         self.reset()
+        self.report_finished = False
         self.report_started_at = datetime.now().astimezone().isoformat(timespec="seconds")
         self.report_event_history = []
         self.report_event_keys = set()
@@ -2364,6 +2411,17 @@ class Demo(ctk.CTk):
                 name: detector.trigger(tracked)
                 for name, detector in self.custom_zone_detectors.items()
             }
+            calibration_points = self.speed_calibration.get("source_points", [])
+            slowdown_contour = (
+                np.asarray(calibration_points, dtype=np.float32)
+                if self.speed_transform is not None and len(calibration_points) == 4 else None
+            )
+            slow_points = []
+            lane_samples = defaultdict(dict)
+            lane_totals = Counter()
+            lane_boxes = {}
+            slowdown_dt = self.slowdowns.elapsed(stationary_now)
+            heat_opacity = self.slowdown_heatmap_opacity_by_source.get(str(self.source), 0)
             self.zone_occupancy = {}
             self.update_parking(tracked, predictions.names, custom_masks, stationary_now)
             for name, detector in self.custom_zone_detectors.items():
@@ -2461,30 +2519,50 @@ class Demo(ctk.CTk):
                     center = ((float(x1)+float(x2))/2,(float(y1)+float(y2))/2)
                     if raw_speed_class in VEHICLES:
                         foot = np.asarray([[[center[0], float(y2)]]], dtype=np.float32)
-                        if self.speed_transform is not None:
-                            measured = cv2.perspectiveTransform(foot, self.speed_transform)[0, 0]
-                        else:
-                            measured = foot[0, 0]
-                        speed_history = self.speed_histories.setdefault(tid, deque())
-                        if not np.isfinite(measured).all():
+                        on_calibrated_road = slowdown_contour is not None and cv2.pointPolygonTest(
+                            slowdown_contour, (center[0], float(y2)), False
+                        ) >= 0
+                        speed_kmh = None
+                        if self.speed_transform is not None and not on_calibrated_road:
                             self.speed_histories.pop(tid, None)
                             self.track_speeds.pop(tid, None)
                         else:
-                            speed_history.append((stationary_now, float(measured[0]), float(measured[1])))
-                        while len(speed_history) > 2 and stationary_now - speed_history[1][0] > 1.0:
-                            speed_history.popleft()
-                        if np.isfinite(measured).all() and len(speed_history) >= 2 and 0.5 <= speed_history[-1][0] - speed_history[0][0] <= 2:
-                            elapsed = speed_history[-1][0] - speed_history[0][0]
-                            distance = math.dist(speed_history[0][1:], speed_history[-1][1:])
-                            speed_value = distance / elapsed
-                            if self.speed_transform is not None:
-                                speed_value *= 3.6
-                                self.track_speeds[tid] = (speed_value, "km/h")
-                                self.report_speed_sum += speed_value
-                                self.report_speed_samples += 1
-                                self.report_speed_max = max(self.report_speed_max, speed_value)
+                            measured = (
+                                cv2.perspectiveTransform(foot, self.speed_transform)[0, 0]
+                                if on_calibrated_road else foot[0, 0]
+                            )
+                            if not np.isfinite(measured).all():
+                                self.speed_histories.pop(tid, None)
+                                self.track_speeds.pop(tid, None)
                             else:
-                                self.track_speeds[tid] = (speed_value, "px/s")
+                                history = self.speed_histories.setdefault(tid, deque())
+                                if history and stationary_now - history[-1][0] > 0.75:
+                                    history.clear()
+                                    self.track_speeds.pop(tid, None)
+                                history.append((stationary_now, float(measured[0]), float(measured[1])))
+                                while len(history) > 2 and stationary_now - history[1][0] > 1.0:
+                                    history.popleft()
+                                elapsed = history[-1][0] - history[0][0]
+                                if 0.5 <= elapsed <= 2:
+                                    speed_value = math.dist(history[0][1:], history[-1][1:]) / elapsed
+                                    if on_calibrated_road:
+                                        speed_kmh = speed_value * 3.6
+                                        self.track_speeds[tid] = (speed_kmh, "km/h")
+                                        self.report_speed_sum += speed_kmh
+                                        self.report_speed_samples += 1
+                                        self.report_speed_max = max(self.report_speed_max, speed_kmh)
+                                    else:
+                                        self.track_speeds[tid] = (speed_value, "px/s")
+                        if on_calibrated_road and not any(mask[i] for name, mask in custom_masks.items() if name in self.parking_zones):
+                            lanes = [f"Voie {direction}" for direction in DIRECTIONS if zone_masks[direction]["in"][i]]
+                            lanes.extend(name for name, mask in custom_masks.items() if name in self.named_zone_names and mask[i])
+                            for lane in set(lanes):
+                                lane_totals[lane] += 1
+                                if speed_kmh is not None:
+                                    lane_samples[lane][tid] = speed_kmh
+                                    lane_boxes[lane] = (tid, tracked.xyxy[i].tolist())
+                            if heat_opacity and speed_kmh is not None:
+                                slow_points.append((center[0], float(y2), speed_kmh))
                     state = self.tracks.setdefault(tid, {"origin":None,"center":None,"last":None,"still":0.0,"wait":0.0,"outs":set(),"entry_time":None,"counted_crossing":False,"custom_entries":{},"custom_stationary":{},"forbidden_entries":{}})
                     here_in = [d for d in DIRECTIONS if zone_masks[d]["in"][i]]
                     here_out = [d for d in DIRECTIONS if zone_masks[d]["out"][i]]
@@ -2639,6 +2717,34 @@ class Demo(ctk.CTk):
                         annotation_indices[state["origin"]].append(i)
                     else:
                         unknown_indices.append(i)
+            previous_alerts = self.slowdowns.alerts
+            self.slowdowns.alerts = {}
+            if lane_totals or self.slowdowns.lanes:
+                try:
+                    default_capacity = max(1, int(self.zone_vehicle_threshold_var.get()))
+                except ValueError:
+                    default_capacity = 20
+                for name in lane_totals.keys() | self.slowdowns.lanes.keys():
+                    if name not in self.slowdowns.lanes:
+                        self.slowdowns.lanes[name] = LaneSlowdown()
+                    lane = self.slowdowns.lanes[name]
+                    capacity = self.zone_vehicle_thresholds.get(name, default_capacity)
+                    lane.update(lane_samples[name], lane_totals[name], capacity, slowdown_dt)
+                    if lane.current["congested"] and not self.speed_calibration.get("approximate", False):
+                        tid, box = lane_boxes[name]
+                        key = f"slowdown:{self.slowdowns.generation}:{name}:{lane.episode}"
+                        self.slowdowns.alerts[key] = {
+                            **lane.current, "event_key": key, "type": "RALENTISSEMENT PERSISTANT",
+                            "zone": name, "class": "véhicules", "track_id": tid, "box": box,
+                            "seconds": lane.current["slowdown_seconds"],
+                            "timestamp": previous_alerts.get(key, {}).get("timestamp") or datetime.now().astimezone().isoformat(timespec="seconds"),
+                            "location": self.camera_location_var.get().strip(),
+                        }
+            if heat_opacity and slowdown_contour is not None:
+                height, width = image.shape[:2]
+                self.slowdowns.accumulate(slow_points, width, height, slowdown_dt)
+            else:
+                self.slowdowns.heat.fill(0)
             if not self.stationary_alerts:
                 self.last_stop_source_frame = None
                 self.last_stop_annotated_frame = None
@@ -2648,6 +2754,7 @@ class Demo(ctk.CTk):
                 and time.monotonic() - self.last_stop_capture_monotonic >= 1.0
             )
             telegram_due = self.due_telegram_alerts()
+            self.submit_plate_crops(image, tracked, predictions.names)
             if self.person_blur_by_source.get(str(self.source), True) and detected.class_id is not None and len(detected):
                 person_mask = np.asarray([
                     canonical_class_name(predictions.names[int(class_id)]) == "person"
@@ -2664,6 +2771,12 @@ class Demo(ctk.CTk):
             # Les annotations sont dessinées uniquement sur les images affichées
             # ou enregistrées ; le suivi et les métriques restent calculés à chaque image.
             if should_render:
+                crop_source = (
+                    image.copy() if self.active_object_alerts()
+                    or (self.selected_track_id is not None and self.crop_click_enabled.get()) else image
+                )
+                if slowdown_contour is not None and heat_opacity:
+                    self.slowdowns.overlay(image, heat_opacity)
                 icon_alerts = [
                     *((alert, "stop") for alert in self.stationary_alerts.values()),
                     *((alert, "wrong_way") for alert in self.line_wrong_way_alerts.values()),
@@ -2791,7 +2904,11 @@ class Demo(ctk.CTk):
                                         detections=visible_tracks[np.asarray(indices, dtype=int)],
                                     )
                     elif annotation_mode == "Carte de chaleur":
-                        image = self.heat_map_annotator.annotate(scene=image, detections=visible_tracks)
+                        vehicle_mask = np.asarray([
+                            canonical_class_name(predictions.names[int(class_id)]) in VEHICLES
+                            for class_id in visible_tracks.class_id
+                        ], dtype=bool) if visible_tracks.class_id is not None else np.zeros(len(visible_tracks), dtype=bool)
+                        image = self.heat_map_annotator.annotate(scene=image, detections=visible_tracks[vehicle_mask])
                     else:
                         if not self.zones_enabled:
                             if getattr(self, "per_class_no_zone_annotations", False):
@@ -2836,7 +2953,7 @@ class Demo(ctk.CTk):
                     else:
                         class_name = ""
                     class_name = canonical_class_name(class_name)
-                    if class_name not in DETECTABLE_CLASSES:
+                    if class_name not in DETECTABLE_CLASSES or (annotation_mode == "Carte de chaleur" and class_name not in VEHICLES):
                         detection_labels.append("")
                         continue
                     if tracked.tracker_id is not None and int(tracked.tracker_id[detection_index]) in marker_hidden_ids:
@@ -2857,12 +2974,8 @@ class Demo(ctk.CTk):
                     ):
                         speed = self.track_speeds.get(int(tracked.tracker_id[detection_index]))
                         if speed is not None and speed[1] == "km/h":
-                            text = f"{speed[0]:.1f} km/h"
-                            (width, height), baseline = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.65, 2)
-                            x = max(4, min(image.shape[1] - width - 4, int((box[0] + box[2] - width) / 2)))
-                            y = max(height + 4, int((box[1] + box[3]) / 2) - 20)
-                            cv2.rectangle(image, (x - 4, y - height - 4), (x + width + 4, y + baseline), (25, 25, 25), -1)
-                            cv2.putText(image, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
+                            prefix = "~" if self.speed_calibration.get("approximate", False) else ""
+                            self.draw_class_badge(image, box, f"{prefix}{speed[0]:.1f} km/h", class_name, speed=True)
                     detection_labels.append(display_name)
 
                 if self.show_detection_labels.get():
@@ -2870,7 +2983,14 @@ class Demo(ctk.CTk):
                         if label:
                             self.draw_class_badge(image, tracked.xyxy[index], label, canonical_class_name(class_names[index]))
 
-                for track_id, (anchor, boundary, _, distance_m, box) in approach_guides.items():
+                approach_labels = []
+                label_ratio = self.label_size_percent / 100
+                icon_size = max(1, round(self.traffic_icons.size * label_ratio))
+                padding = max(2, round(4 * label_ratio))
+                thickness = max(1, round(2 * label_ratio))
+                for track_id, (anchor, boundary, _, distance_m, box) in sorted(
+                    approach_guides.items(), key=lambda item: item[1][3] if item[1][3] is not None else math.inf
+                ):
                     if track_id in icon_only_ids:
                         continue
                     color = (40, 45, 245)
@@ -2879,16 +2999,33 @@ class Demo(ctk.CTk):
                     cv2.circle(image, end, 4, color, -1, cv2.LINE_AA)
                     image = self.traffic_icons.annotate(
                         image, sv.Detections(xyxy=np.asarray([box], dtype=float)),
-                        ["zone-approach"], keep_visible=True,
+                        ["warning"], keep_visible=True, size=icon_size,
                     )
                     if distance_m is None:
                         continue
                     label = f"~{distance_m:.1f} m"
-                    (width, height), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, .55, 1)
-                    x = max(2, min(image.shape[1] - width - 5, (start[0] + end[0]) // 2))
-                    y = max(height + 4, min(image.shape[0] - baseline - 5, (start[1] + end[1]) // 2 - 4))
-                    cv2.rectangle(image, (x-2, y-height-3), (x+width+3, y+baseline+2), (18,18,18), -1)
-                    cv2.putText(image, label, (x,y), cv2.FONT_HERSHEY_SIMPLEX, .55, (255,255,255), 1, cv2.LINE_AA)
+                    font = cv2.FONT_HERSHEY_SIMPLEX
+                    scale = 0.60 * label_ratio
+                    (width, height), baseline = cv2.getTextSize(label, font, scale, thickness)
+                    frame_height, frame_width = image.shape[:2]
+                    head_x = round((box[0] + box[2]) / 2)
+                    icon_left = max(0, min(frame_width - icon_size, head_x - icon_size // 2))
+                    icon_top = max(0, min(frame_height - icon_size, round(box[1]) - icon_size))
+                    x = icon_left + icon_size + 2 * padding
+                    if x + width + 4 > frame_width:
+                        x = icon_left - width - 2 * padding
+                    x = max(padding, min(frame_width - width - padding - 1, x))
+                    origin_y = icon_top + (icon_size + height - baseline) // 2
+                    spacing = height + baseline + 8
+                    for offset in (0, -spacing, spacing):
+                        y = max(height + padding, min(frame_height - baseline - padding - 1, origin_y + offset))
+                        left, top, right, bottom = x - padding, y - height - padding, x + width + padding, y + baseline + padding
+                        if any(left < r and right > l and top < b and bottom > t for l, t, r, b in approach_labels):
+                            continue
+                        approach_labels.append((left, top, right, bottom))
+                        self.draw_badge_background(image, left, top, right, bottom, max(1, round(5 * label_ratio)), (59, 212, 255))
+                        cv2.putText(image, label, (x, y), font, scale, (0, 0, 0), thickness, cv2.LINE_AA)
+                        break
                 for alert, icon_key in icon_alerts:
                     alert_box = np.asarray([alert["box"]], dtype=float)
                     image = self.traffic_icons.annotate(
@@ -2945,8 +3082,7 @@ class Demo(ctk.CTk):
                     self.last_stop_capture_monotonic = time.monotonic()
                 if telegram_due and telegram_source_frame is not None:
                     self.enqueue_telegram_alerts(image, telegram_source_frame, telegram_due)
-                image = self.add_selected_crop(image, tracked)
-                image = self.add_stationary_alert_crop(image)
+                image = self.add_object_crops(image, crop_source, tracked, class_names, current_events)
             for direction in DIRECTIONS:
                 values = waits[direction]
                 self.zone_metrics[direction].average_wait_seconds = sum(values) / len(values) if values else 0.0
@@ -3287,7 +3423,7 @@ class Demo(ctk.CTk):
             cv2.line(image, corner, (round(x + dx * horizontal), round(y)), color, thickness, cv2.LINE_AA)
             cv2.line(image, corner, (round(x), round(y + dy * vertical)), color, thickness, cv2.LINE_AA)
 
-    def draw_class_badge(self, image: np.ndarray, box: np.ndarray, label: str, class_name: str) -> None:
+    def draw_class_badge(self, image: np.ndarray, box: np.ndarray, label: str, class_name: str, *, speed: bool = False) -> None:
         font = cv2.FONT_HERSHEY_SIMPLEX
         ratio = self.label_size_percent / 100
         scale = min(0.72, max(0.44, image.shape[1] / 2300)) * ratio
@@ -3298,16 +3434,18 @@ class Demo(ctk.CTk):
             return
         x = max(0, min(image.shape[1] - width, round((box[0] + box[2] - width) / 2)))
         y = max(0, min(image.shape[0] - height, round((box[1] + box[3] - height) / 2)))
+        if speed:
+            y = max(0, min(image.shape[0] - height, int(box[1]) - height - 3))
         right, bottom = x + width - 1, y + height - 1
         radius = min(round(6 * ratio), (height - 1) // 2)
         color_hex = self._accent_hex() if hasattr(self, "_accent_hex") else (
             TRAFFIC_RED if self.annotation_red.get() else TRAFFIC_GREEN
         )
-        color_hex = self.class_annotation_colors.get(class_name, color_hex)
+        color_hex = TRAFFIC_GREEN if speed else self.class_annotation_colors.get(class_name, color_hex)
         badge_color = tuple(int(color_hex[index:index + 2], 16) for index in (5, 3, 1))
         self.draw_badge_background(image, x, y, right, bottom, radius, badge_color)
         cv2.putText(image, label, (x + pad_x, y + pad_y + text_h),
-                    font, scale, (255, 255, 255), 1, cv2.LINE_AA)
+                    font, scale, (0, 0, 0), 1, cv2.LINE_AA)
 
     @staticmethod
     def draw_badge_background(image, left, top, right, bottom, radius, color):
@@ -3395,6 +3533,7 @@ class Demo(ctk.CTk):
         return image
 
     def close(self):
+        self.plate_ocr.close()
         self.pause()
         self.telegram_worker_stop.set()
         self.stop_recording()

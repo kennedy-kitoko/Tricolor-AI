@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import hashlib
 import json
 import mimetypes
@@ -20,14 +21,15 @@ import cv2
 import numpy as np
 import torch
 import uvicorn
-from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from traffic_api_models import AssetRenameRequest, ControlRequest, LineCountSnapshot, ZoneProfileRequest
 
 from traffic_capture import CAMERA_PREFIX, VIDEO_EXTENSIONS, discover_camera_sources
-from traffic_models import AdaptiveConfig, DIRECTIONS, NO_ZONES, ZoneProfile, approach_polygons
+from traffic_models import AdaptiveConfig, DIRECTIONS, NO_ZONES, ZoneProfile, approach_polygons, read_interface_language, telegram_report_caption
 from app_modern import ModernDemo
+from traffic_analyses import AnalysisRegistry, AnalysisRequest
 
 
 ROOT = Path(__file__).resolve().parent
@@ -35,7 +37,33 @@ DATA_DIR = Path(os.environ.get("TRICOLOR_DATA_DIR", "/data"))
 ZONE_DIR = Path(os.environ.get("TRICOLOR_ZONE_DIR", "/data_zone"))
 EXPORT_DIR = Path(os.environ.get("TRICOLOR_EXPORT_DIR", "/exports"))
 CONFIG_PATH = Path(os.environ.get("TRICOLOR_CONFIG", "/root/.config/tricolorai/control_config.json"))
+LANGUAGE_PATH = Path(os.environ.setdefault("TRICOLOR_INTERFACE_LANGUAGE_PATH", str(CONFIG_PATH.parent / "interface-language")))
 CAMERAS_PATH = CONFIG_PATH.parent / "cameras.json"
+IS_WORKER = os.environ.get("TRICOLOR_ANALYSIS_WORKER") == "1"
+MAP_LIVE_DIR = Path(os.environ.get("TRICOLOR_MAP_LIVE_DIR", "/tmp/tricolor-map"))
+analyses = AnalysisRegistry(Path(__file__).resolve(), CONFIG_PATH, EXPORT_DIR)
+PRIVATE_ZONE_DIR = CONFIG_PATH.parent / "zone_overrides" if IS_WORKER else ZONE_DIR
+
+
+def load_profile_path(name: str) -> Path:
+    shared = (ZONE_DIR / Path(name).name).resolve()
+    if shared.parent != ZONE_DIR.resolve() or not shared.is_file():
+        raise ValueError("Profil de zones introuvable.")
+    private = PRIVATE_ZONE_DIR / shared.name
+    return private if private.is_file() else shared
+
+
+def save_profile_path(name: str, *, applied: bool) -> Path:
+    if IS_WORKER and applied:
+        return PRIVATE_ZONE_DIR / name
+    path = ZONE_DIR / name
+    if IS_WORKER and path.exists() and not name.endswith(
+        "_" + os.environ.get("TRICOLOR_ANALYSIS_CAMERA_ID", "") + "_map.json"
+    ):
+        raise ValueError("Ce profil existe déjà. Choisissez un nouveau nom pour cette caméra.")
+    return path
+
+
 app = FastAPI(title="Tricolor AI Local Control", docs_url=None, redoc_url=None)
 app.mount("/web", StaticFiles(directory=ROOT / "web"), name="web")
 ui: ModernDemo | None = None
@@ -189,10 +217,13 @@ def state_snapshot() -> dict[str, Any]:
     media = available_media()
     source_text = str(ui.source or "")
     source_option = source_text if source_text in media["videos"] else Path(source_text or "Aucune source").name
+    if source_text and source_text == os.environ.get("TRICOLOR_CAMERA_URL"):
+        source_option = "Caméra USB (direct)"
     capacity_source, capacity_events = getattr(ui, "latest_capacity_events", ("", []))
     if capacity_source != str(ui.source or ""):
         capacity_events = []
     return {
+        "camera_id": os.environ.get("TRICOLOR_ANALYSIS_CAMERA_ID") or None,
         "source": str(ui.source or ""),
         "source_name": Path(str(ui.source or "Aucune source")).name,
         "source_option": source_option,
@@ -235,7 +266,11 @@ def state_snapshot() -> dict[str, Any]:
         "traces": bool(ui.show_traces.get()),
         "speed_labels": bool(ui.show_speed_labels.get()),
         "speed_calibrated": ui.speed_transform is not None,
+        "speed_approximate": bool(ui.speed_calibration.get("approximate")),
         "crop_click": bool(ui.crop_click_enabled.get()),
+        "slowdown_heatmap_opacity": ui.slowdown_heatmap_opacity_by_source.get(str(ui.source), 0),
+        "slowdowns": {name: lane.current for name, lane in ui.slowdowns.lanes.items()},
+        "slowdown_alerts": list(ui.slowdowns.alerts.values()),
         "person_blur": bool(ui.source) and ui.person_blur_by_source.get(str(ui.source), True),
         "adaptive": config.model_dump(),
         "location": ui.camera_location_var.get(),
@@ -291,6 +326,24 @@ async def live_line_analytics():
     return await asyncio.to_thread(on_ui_thread, snapshot)
 
 
+@app.get("/api/interface-language")
+def get_interface_language():
+    return {"language": read_interface_language(LANGUAGE_PATH)}
+
+
+@app.put("/api/interface-language")
+async def put_interface_language(request: Request):
+    body = await request.json()
+    value = body.get("language") if isinstance(body, dict) else None
+    if value not in ("fr", "en", "pt"):
+        raise HTTPException(400, "Langue indisponible.")
+    LANGUAGE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    temporary = LANGUAGE_PATH.with_suffix(".tmp")
+    temporary.write_text(value, encoding="utf-8")
+    temporary.replace(LANGUAGE_PATH)
+    return {"language": value}
+
+
 @app.get("/api/state")
 async def get_state():
     return await asyncio.to_thread(on_ui_thread, state_snapshot)
@@ -302,20 +355,20 @@ async def get_zones():
 
 
 @app.get("/api/frame.jpg")
-async def frame_jpeg():
+async def frame_jpeg(max_side: int = Query(default=1440, ge=240, le=1440)):
     def encode():
-        if ui is None or ui.frame is None:
+        frame = getattr(ui, "frame", None)
+        if frame is None:
             return None
-        frame = ui.frame.copy()
-        scale = min(1.0, 1440 / max(frame.shape[:2]))
+        scale = min(1.0, max_side / max(frame.shape[:2]))
         if scale < 1:
             frame = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         ok, output = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 84])
         return output.tobytes() if ok else None
-    data = await asyncio.to_thread(on_ui_thread, encode)
+    data = await asyncio.to_thread(encode)
     if data is None:
         raise HTTPException(404, "Aucune image chargée")
-    return StreamingResponse(iter([data]), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/frame.mjpg")
@@ -420,17 +473,19 @@ async def control(request: ControlRequest):
             source = str(payload.get("source", "")).strip()
             if not source:
                 raise ValueError("Sélectionnez un fichier ou une caméra.")
-            if source.startswith(("rtsp://", "http://", "https://", "udp://", CAMERA_PREFIX)):
-                resolved = source
-            elif source == "Caméra USB (direct)":
+            if source == "Caméra USB (direct)":
                 resolved = os.environ.get("TRICOLOR_CAMERA_URL", "")
+                if not resolved:
+                    raise ValueError("Le relais USB Windows n’est pas configuré.")
+            elif source.startswith(("rtsp://", "http://", "https://", "udp://", CAMERA_PREFIX)):
+                resolved = source
             else:
                 resolved_path = (DATA_DIR / Path(source).name).resolve()
                 if resolved_path.parent != DATA_DIR.resolve() or not resolved_path.is_file():
                     raise ValueError("Cette source n’existe pas dans les médias importés.")
                 resolved = str(resolved_path)
             profile_name = str(payload.get("profile", NO_ZONES))
-            profile_path = "" if profile_name == NO_ZONES else str((ZONE_DIR / Path(profile_name).name).resolve())
+            profile_path = "" if profile_name == NO_ZONES else str(load_profile_path(profile_name))
             if profile_path and not Path(profile_path).is_file():
                 raise ValueError("Profil de zones introuvable.")
             if profile_path:
@@ -447,9 +502,7 @@ async def control(request: ControlRequest):
                 ui._clear_all_zones()
                 ui._last_loaded_profile = None
             else:
-                profile_path = (ZONE_DIR / Path(profile_name).name).resolve()
-                if profile_path.parent != ZONE_DIR.resolve() or not profile_path.is_file():
-                    raise ValueError("Profil de zones introuvable.")
+                profile_path = load_profile_path(profile_name)
                 ZoneProfile.model_validate_json(profile_path.read_text(encoding="utf-8"))
                 ui.load_zones(profile_path)
                 if getattr(ui, "_last_loaded_profile", None) != profile_path.name:
@@ -488,7 +541,10 @@ async def control(request: ControlRequest):
             safe_name = Path(filename).name
             if not safe_name.lower().endswith(".json"):
                 raise ValueError("Le profil doit être un fichier JSON.")
-            target = ZONE_DIR / safe_name
+            applied = not IS_WORKER or getattr(ui, "_last_loaded_profile", None) == safe_name
+            if not applied:
+                raise ValueError("Sélectionnez ce profil sur la carte avant de modifier ses réglages.")
+            target = save_profile_path(safe_name, applied=applied)
             checked = ZoneProfile.model_validate(profile)
             target.parent.mkdir(parents=True, exist_ok=True)
             temp = target.with_suffix(".tmp")
@@ -509,6 +565,13 @@ async def control(request: ControlRequest):
             ui.start()
         elif action == "pause":
             ui.pause()
+        elif action == "finish_analysis":
+            if not IS_WORKER:
+                raise ValueError("Sélectionnez une analyse de la salle de surveillance.")
+            ui.pause()
+            ui.stop_recording()
+            if ui.report_started_at and ui.report_fps_samples and not ui.report_finished:
+                ui.write_processing_report()
         elif action == "reset":
             ui.reset()
             ui.draw()
@@ -554,6 +617,10 @@ async def control(request: ControlRequest):
             ui.save_control_config()
             ui._save_camera_location()
         elif action == "options":
+            if payload.get("slowdown_heatmap_opacity") is not None:
+                if not ui.source or payload.get("slowdown_source") != str(ui.source):
+                    raise ValueError("La source active a changé. Rechargez ses réglages.")
+                ui.slowdown_heatmap_opacity_by_source[str(ui.source)] = payload["slowdown_heatmap_opacity"]
             if "person_blur" in payload:
                 if not ui.source or payload.get("person_blur_source") != str(ui.source):
                     raise ValueError("La source active a changé. Rechargez ses réglages.")
@@ -619,9 +686,10 @@ async def save_zones(request: ZoneProfileRequest):
     if not request.filename.lower().endswith(".json"):
         raise HTTPException(400, "Le profil doit être un fichier JSON.")
     safe_name = Path(request.filename).name
-    destination = ZONE_DIR / safe_name
     def persist():
         assert ui is not None
+        applied = not IS_WORKER or getattr(ui, "_last_loaded_profile", None) == safe_name
+        destination = save_profile_path(safe_name, applied=applied)
         profile = request.profile.model_dump(mode="json")
         if ui.source:
             profile["source_name"] = Path(str(ui.source)).name
@@ -632,10 +700,11 @@ async def save_zones(request: ZoneProfileRequest):
         temp = destination.with_suffix(".tmp")
         temp.write_text(json.dumps(checked.model_dump(mode="json"), ensure_ascii=False, indent=2), encoding="utf-8")
         temp.replace(destination)
-        ui.load_zones(destination)
-        ui._last_loaded_profile = destination.name
+        if applied:
+            ui.load_zones(destination)
+            ui._last_loaded_profile = destination.name
         ui._refresh_zone_selector()
-        return {"ok": True, "filename": destination.name, "status": ui.status.get()}
+        return {"ok": True, "filename": destination.name, "status": ui.status.get(), "applied": applied}
     try:
         return await asyncio.to_thread(on_ui_thread, persist)
     except Exception as exc:
@@ -820,7 +889,7 @@ def cameras_read():
             cameras = []
     except (OSError, json.JSONDecodeError):
         cameras = []
-    live_path = Path("/tmp/tricolor-map/live.json")
+    live_path = MAP_LIVE_DIR / "live.json"
     try:
         active = json.loads(live_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -832,7 +901,16 @@ def cameras_read():
         threshold = 0
     if isinstance(active, dict) and threshold >= 1:
         active["camera_vehicle_threshold"] = threshold
-    return {"cameras": cameras, "active": active, "camera_vehicle_threshold": threshold or None}
+    feeds = []
+    for item in list(analyses.items.values()):
+        if item.process.poll() is not None:
+            continue
+        try:
+            snapshot = json.loads((item.map_dir / "live.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        feeds.append({**snapshot, "analysis_id": item.id, "camera_id": item.camera_id})
+    return {"cameras": cameras, "active": active, "feeds": feeds, "camera_vehicle_threshold": threshold or None}
 
 
 def camera_profile_path(profile_name: str) -> Path:
@@ -860,6 +938,15 @@ async def cameras_write(item: dict[str, Any]):
         except (OSError, json.JSONDecodeError):
             cameras = []
         camera = {"id": camera_id, "name": name, "source": source, "latitude": latitude, "longitude": longitude, "place": str(item.get("place", "")).strip()[:160]}
+        previous = next((entry for entry in cameras if str(entry.get("id")) == camera_id), {})
+        raw_threshold = item.get("camera_vehicle_threshold")
+        if raw_threshold in (None, ""):
+            raw_threshold = previous.get("camera_vehicle_threshold")
+        if raw_threshold is not None:
+            threshold = int(raw_threshold)
+            if not 1 <= threshold <= 10000 or float(raw_threshold) != threshold:
+                raise ValueError("Le seuil de congestion doit être un entier de 1 à 10 000 véhicules.")
+            camera["camera_vehicle_threshold"] = threshold
         cameras = [entry for entry in cameras if str(entry.get("id")) != camera_id]
         profile_name = str(item.get("profile") or "").strip()
         if profile_name:
@@ -873,12 +960,14 @@ async def cameras_write(item: dict[str, Any]):
         temp.write_text(json.dumps(cameras, ensure_ascii=False, indent=2), encoding="utf-8")
         temp.replace(CAMERAS_PATH)
         return {"ok": True, "camera": camera}
-    except (ValueError, KeyError, OSError) as exc:
+    except (ValueError, KeyError, TypeError, OverflowError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
 
 @app.delete("/api/cameras")
 def cameras_delete(id: str):
+    if any(item.camera_id == id and item.process.poll() is None for item in list(analyses.items.values())):
+        raise HTTPException(409, "Terminez l’écran de cette caméra dans la salle avant de la supprimer.")
     if not id or len(id) > 64 or any(not (char.isalnum() or char in "-_") for char in id):
         raise HTTPException(400, "Identifiant caméra invalide.")
     try:
@@ -924,12 +1013,12 @@ async def select_map_camera(camera_id: str):
     source = str(camera.get("source", "")).strip()
     if not source:
         raise HTTPException(400, "Cette caméra n’a pas de vidéo ou de flux associé. Modifiez-la sur la carte pour lui attribuer une source.")
-    if source.startswith(("rtsp://", "http://", "https://", "udp://", CAMERA_PREFIX)):
-        resolved = source
-    elif source == "Caméra USB (direct)":
+    if source == "Caméra USB (direct)":
         resolved = os.environ.get("TRICOLOR_CAMERA_URL", "")
         if not resolved:
             raise HTTPException(400, "Aucune URL de caméra USB n’est configurée dans le conteneur.")
+    elif source.startswith(("rtsp://", "http://", "https://", "udp://", CAMERA_PREFIX)):
+        resolved = source
     else:
         resolved_path = (DATA_DIR / Path(source).name).resolve()
         if resolved_path.parent != DATA_DIR.resolve() or not resolved_path.is_file():
@@ -1065,7 +1154,7 @@ async def send_processing_report_telegram(filename: str):
             with document_path.open("rb") as document:
                 response = requests.post(
                     f"https://api.telegram.org/bot{token}/sendDocument",
-                    data={"chat_id": chat_id, "caption": f"Rapport Traffic AI · {document_path.name}"},
+                    data={"chat_id": chat_id, "caption": telegram_report_caption(document_path.name, ui.telegram_language())},
                     files={"document": (document_path.name, document, "application/json" if document_path.suffix == ".json" else "text/markdown")}, timeout=30,
                 )
             response.raise_for_status()
@@ -1139,6 +1228,204 @@ async def delete_recording(filename: str):
     return {"ok": True, "deleted": filename}
 
 
+def analysis_entry(item, state=None):
+    state = state or {}
+    return {
+        "id": item.id, "label": item.label, "camera_id": item.camera_id,
+        "source": state.get("source_name", item.source), "source_option": state.get("source_option"), "profile": state.get("profile_name"),
+        "running": state.get("running", False), "status": item.error or state.get("status"),
+        "preparing": item.preparing, "failed": item.error is not None,
+        "fps": state.get("fps", 0), "objects": state.get("objects", 0),
+        "alerts": sum(len(state.get(key, [])) for key in ("stops", "forbidden_alerts", "wrong_way_alerts", "zone_wait_alerts", "slowdown_alerts", "capacity_events")),
+    }
+
+
+@app.get("/room", response_class=HTMLResponse)
+def surveillance_room():
+    return FileResponse(ROOT / "web" / "room.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/camera-map", response_class=HTMLResponse)
+def standalone_camera_map():
+    return map_page()
+
+
+@app.get("/api/analyses")
+async def list_analyses():
+    def status(item):
+        if item.preparing or item.error:
+            return analysis_entry(item)
+        if item.process.poll() is None:
+            try:
+                response = requests.get(item.url("state"), timeout=2)
+                if response.ok:
+                    return analysis_entry(item, response.json())
+            except (requests.RequestException, ValueError):
+                pass
+        return analysis_entry(item, {"status": "Moteur indisponible"})
+
+    return await asyncio.gather(*(asyncio.to_thread(status, item) for item in list(analyses.items.values())))
+
+
+def map_camera(camera_id: str) -> dict:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", camera_id):
+        raise HTTPException(400, "Identifiant caméra invalide.")
+    camera = next((entry for entry in cameras_read()["cameras"] if entry.get("id") == camera_id), None)
+    if camera is None:
+        raise HTTPException(404, "Caméra absente de la carte.")
+    if not str(camera.get("source") or "").strip():
+        raise HTTPException(400, "Associez une vidéo ou un flux à cette caméra sur la carte.")
+    return camera
+
+
+@app.post("/api/analyses")
+async def create_analysis(spec: AnalysisRequest):
+    if IS_WORKER:
+        raise HTTPException(404, "Action disponible dans la salle de surveillance.")
+    if not spec.camera_id or spec.source or spec.profile != NO_ZONES:
+        raise HTTPException(400, "Choisissez une caméra enregistrée sur la carte.")
+    camera = map_camera(spec.camera_id)
+    spec = spec.model_copy(update={"source": camera["source"], "profile": camera.get("profile") or NO_ZONES})
+    model = await asyncio.to_thread(on_ui_thread, lambda: ui.weights.get())
+    item = await analyses.launch(spec, camera["name"], model, camera)
+    return analysis_entry(item)
+
+
+@app.delete("/api/analyses/{analysis_id}")
+async def close_analysis(analysis_id: str):
+    item = analyses.get(analysis_id)
+    if item.preparing:
+        raise HTTPException(409, "La caméra est encore en préparation.")
+    if item.process.poll() is None:
+        try:
+            await asyncio.to_thread(item.control, "finish_analysis")
+        except (requests.RequestException, ValueError) as exc:
+            raise HTTPException(409, f"L’analyse n’a pas pu être finalisée : {exc}") from exc
+    await asyncio.to_thread(analyses.stop, item)
+    analyses.items.pop(analysis_id, None)
+    return {"ok": True}
+
+
+@app.get("/api/analysis-archives")
+def analysis_archives():
+    reports = (EXPORT_DIR / "analyses").glob("*/rapports/*.json")
+    items = []
+    for path in reports:
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+            items.append({
+                "source": report.get("source") or path.stem,
+                "camera_id": path.parent.parent.name.removeprefix("camera-") if path.parent.parent.name.startswith("camera-") else None,
+                "profile": report.get("zone_profile"),
+                "completed_at": report.get("completed_at"),
+                "frames": report.get("processed_frames", 0),
+                "url": f"/api/analysis-archives/{quote(path.parent.parent.name)}/{quote(path.name)}",
+            })
+        except (OSError, ValueError):
+            continue
+    return sorted(items, key=lambda item: item["completed_at"] or "", reverse=True)
+
+
+@app.get("/api/analysis-archives/{archive_id}/{filename}")
+def analysis_archive(archive_id: str, filename: str):
+    directory = (EXPORT_DIR / "analyses").resolve()
+    path = (directory / archive_id / "rapports" / filename).resolve()
+    if not path.is_relative_to(directory) or path.parent.name != "rapports" or path.suffix != ".json" or not path.is_file():
+        raise HTTPException(404, "Rapport introuvable.")
+    return FileResponse(path, media_type="application/json")
+
+
+def refresh_analysis_camera(item, camera: dict) -> None:
+    """Apply the map assignment before starting the next run."""
+    profile = camera.get("profile") or NO_ZONES
+    response = requests.get(item.url("state"), timeout=5)
+    response.raise_for_status()
+    state = response.json()
+    if item.source != camera["source"] or state.get("profile_name") != profile:
+        item.control("load_source", {"source": camera["source"], "profile": profile})
+        item.source = camera["source"]
+    analyses.apply_location(item, camera)
+    threshold = camera.get("camera_vehicle_threshold")
+    if threshold is not None and threshold != state.get("adaptive", {}).get("camera_vehicle_threshold"):
+        item.control("save_config", {"camera_vehicle_threshold": threshold})
+    item.label = camera["name"]
+
+
+@app.api_route("/api/analyses/{analysis_id}/{path:path}", methods=["GET", "POST", "DELETE"])
+async def analysis_api(analysis_id: str, path: str, request: Request):
+    allowed = {"state", "control", "zones", "frame.jpg", "frame.mjpg", "stream.mjpg", "line-analytics", "reports", "recordings"}
+    if path not in allowed and not re.fullmatch(r"(?:reports|recordings|evidence)/[^/]+(?:/(?:content|play|telegram|download))?|events/[^/]+/image\.jpg", path):
+        raise HTTPException(404, "Commande d’analyse inconnue.")
+    item = analyses.get(analysis_id)
+    if item.preparing:
+        raise HTTPException(409, "La caméra est encore en préparation.")
+    if item.process.poll() is not None:
+        raise HTTPException(503, "Le moteur de cette analyse est arrêté.")
+    body = await request.body()
+    camera_threshold = None
+    camera_profile = None
+    if item.camera_id and request.method == "POST" and path == "control":
+        try:
+            command = json.loads(body)
+            action = command.get("action")
+        except (ValueError, AttributeError) as exc:
+            raise HTTPException(400, "Commande invalide.") from exc
+        if action in {"load_source", "camera_location"}:
+            raise HTTPException(409, "Modifiez la vidéo ou la position depuis la carte.")
+        if action == "load_profile":
+            options = command.get("payload")
+            if isinstance(options, dict) and isinstance(options.get("profile"), str):
+                camera_profile = options["profile"].strip()
+        if action == "save_config":
+            payload = command.get("payload")
+            if isinstance(payload, dict):
+                camera_threshold = payload.get("camera_vehicle_threshold")
+        if action == "start":
+            camera = map_camera(item.camera_id)
+            try:
+                await asyncio.to_thread(refresh_analysis_camera, item, camera)
+            except (ValueError, requests.RequestException) as exc:
+                raise HTTPException(409, str(exc)) from exc
+    try:
+        upstream = await asyncio.to_thread(
+            requests.request, request.method, item.url(path), params=list(request.query_params.multi_items()),
+            data=body, headers={key: request.headers[key] for key in ("content-type", "range") if key in request.headers},
+            stream=True, timeout=(3, 45),
+        )
+    except requests.RequestException as exc:
+        raise HTTPException(503, "Le moteur de cette analyse ne répond pas.") from exc
+    headers = {key: upstream.headers[key] for key in ("Content-Type", "Content-Length", "Cache-Control", "Content-Disposition", "Content-Range", "Accept-Ranges") if key in upstream.headers}
+    if headers.get("Content-Type", "").startswith(("application/json", "image/jpeg")):
+        try:
+            result = await asyncio.to_thread(lambda: upstream.content)
+            if upstream.ok and (camera_threshold is not None or camera_profile is not None):
+                cameras = cameras_read()["cameras"]
+                camera = next((entry for entry in cameras if entry.get("id") == item.camera_id), None)
+                if camera is not None:
+                    if camera_threshold is not None:
+                        camera["camera_vehicle_threshold"] = int(camera_threshold)
+                    if camera_profile is not None:
+                        camera["profile"] = camera_profile
+                    temp = CAMERAS_PATH.with_suffix(".capacity.tmp")
+                    temp.write_text(json.dumps(cameras, ensure_ascii=False, indent=2), encoding="utf-8")
+                    temp.replace(CAMERAS_PATH)
+            return Response(result, upstream.status_code, headers=headers)
+        finally:
+            upstream.close()
+
+    async def forward():
+        chunks = upstream.iter_content(4096)
+        try:
+            while chunk := await asyncio.to_thread(next, chunks, None):
+                yield chunk
+        except requests.RequestException:
+            return
+        finally:
+            upstream.close()
+
+    return StreamingResponse(forward(), status_code=upstream.status_code, headers=headers)
+
+
 @app.websocket("/api/live")
 async def live_status(websocket: WebSocket):
     await websocket.accept()
@@ -1152,7 +1439,7 @@ async def live_status(websocket: WebSocket):
 
 
 def serve():
-    uvicorn.run(app, host="0.0.0.0", port=8000, log_level="warning", access_log=False)
+    uvicorn.run(app, host="127.0.0.1" if IS_WORKER else "0.0.0.0", port=int(os.environ.get("TRICOLOR_API_PORT", "8000")), log_level="warning", access_log=False)
 
 
 def main():
@@ -1165,7 +1452,10 @@ def main():
     # the browser. This compatibility host is not exposed through the UI.
     ui.withdraw()
     threading.Thread(target=serve, name="tricolor-fastapi", daemon=True).start()
-    ui.mainloop()
+    try:
+        ui.mainloop()
+    finally:
+        analyses.close()
 
 
 if __name__ == "__main__":

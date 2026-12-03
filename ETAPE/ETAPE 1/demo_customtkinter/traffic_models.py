@@ -1,8 +1,10 @@
 """Validated configuration, geometry and reporting contracts."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import math
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -40,8 +42,22 @@ class SpeedCalibration(BaseModel):
     """Calibration de perspective d’une surface plane mesurée en mètres."""
 
     source_points: tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]]
+    approximate: bool = False
     width_m: float = Field(gt=0, allow_inf_nan=False)
     length_m: float = Field(gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_surface(self) -> SpeedCalibration:
+        points = self.source_points
+        if not all(math.isfinite(value) for point in points for value in point):
+            raise ValueError("Les quatre points de calibrage doivent être valides.")
+        turns = []
+        for index in range(4):
+            a, b, c = (points[(index + offset) % 4] for offset in range(3))
+            turns.append((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]))
+        if not (all(turn > 0 for turn in turns) or all(turn < 0 for turn in turns)):
+            raise ValueError("Placez quatre coins distincts dans l’ordre, en suivant le contour du tronçon.")
+        return self
 
 
 def approach_polygons(zones: dict[str, dict[str, list[list[float]]]]) -> dict[str, list[list[float]]]:
@@ -164,6 +180,7 @@ class AdaptiveConfig(BaseModel):
     show_traces: bool = True
     show_speed_labels: bool = False
     crop_click_enabled: bool = True
+    slowdown_heatmap_opacity_by_source: dict[str, Annotated[int, Field(ge=0, le=100)]] = Field(default_factory=dict)
     person_blur_by_source: dict[str, bool] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -222,6 +239,7 @@ class ProcessingReport(BaseModel):
     lines: dict[str, dict[str, Any]]
     zones: list[dict[str, Any]]
     parking: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    slowdowns: dict[str, dict[str, Any]] = Field(default_factory=dict)
     events: list[dict[str, Any]]
     summary: dict[str, Any]
 
@@ -239,3 +257,100 @@ class SourceSpec(BaseModel):
         return self
 
 
+
+
+_TELEGRAM_LANGUAGES = {
+    "fr": (
+        "Caméra", "Lieu", "Zone", "Classe", "Heure", "Occupation", "véhicules", "Rapport",
+        "Sens inverse détecté sur la ligne {line}.", "Présence", "seuil",
+        "Présence interdite", "Proximité interdite", "Immobilité", "Vitesse médiane",
+        "Durée", "Distance estimée",
+        "Rappel automatique toutes les {seconds} s tant que l’événement reste visible.",
+        "Alerte déclenchée manuellement.",
+    ),
+    "en": (
+        "Camera", "Location", "Zone", "Class", "Time", "Occupancy", "vehicles", "Report",
+        "Wrong-way crossing detected on line {line}.", "Presence", "threshold",
+        "Restricted presence", "Restricted approach", "Stopped duration", "Median speed",
+        "Duration", "Estimated distance",
+        "Automatic reminder every {seconds} s while the event remains active.",
+        "Alert triggered manually.",
+    ),
+    "pt": (
+        "Câmara", "Localização", "Zona", "Classe", "Hora", "Ocupação", "veículos", "Relatório",
+        "Detetada uma passagem em sentido contrário na linha {line}.", "Permanência", "limite",
+        "Presença em zona restrita", "Aproximação a zona restrita", "Tempo de imobilização", "Velocidade mediana",
+        "Duração", "Distância estimada",
+        "Lembrete automático a cada {seconds} s enquanto o evento estiver ativo.",
+        "Alerta acionado manualmente.",
+    ),
+}
+
+_TELEGRAM_EVENTS = {
+    "VEHICULE IMMOBILE": ("🛑", "VÉHICULE IMMOBILE", "STOPPED VEHICLE", "VEÍCULO IMOBILIZADO"),
+    "ZONE INTERDITE": ("☠️", "ZONE INTERDITE", "RESTRICTED ZONE", "ZONA RESTRITA"),
+    "APPROCHE ZONE INTERDITE": ("⚠️", "APPROCHE ZONE INTERDITE", "RESTRICTED ZONE APPROACH", "APROXIMAÇÃO A ZONA RESTRITA"),
+    "SENS INVERSE": ("⛔", "SENS INVERSE", "WRONG-WAY CROSSING", "PASSAGEM EM SENTIDO CONTRÁRIO"),
+    "ATTENTE MAXIMALE ATTEINTE": ("⏳", "ATTENTE MAXIMALE ATTEINTE", "MAXIMUM DWELL TIME REACHED", "TEMPO MÁXIMO DE PERMANÊNCIA ATINGIDO"),
+    "RALENTISSEMENT PERSISTANT": ("⚠️", "RALENTISSEMENT PERSISTANT", "PERSISTENT SLOWDOWN", "ABRANDAMENTO PERSISTENTE"),
+    "capacity-frame": ("🔴", "SEUIL DE CONGESTION ATTEINT", "CONGESTION THRESHOLD REACHED", "LIMITE DE CONGESTIONAMENTO ATINGIDO"),
+    "capacity-zone": ("🔶", "ZONE NOMMÉE SATURÉE", "NAMED ZONE AT CAPACITY", "ZONA NOMEADA LOTADA"),
+    "capacity-parking": ("🅿️", "PARKING COMPLET", "PARKING FULL", "ESTACIONAMENTO LOTADO"),
+}
+
+_TELEGRAM_CLASSES = {
+    "car": ("voiture", "car", "carro"),
+    "truck": ("camion", "truck", "camião"),
+    "motorcycle": ("moto", "motorcycle", "motociclo"),
+    "person": ("personne", "person", "pessoa"),
+    "bus": ("bus", "bus", "autocarro"),
+    "véhicules": ("véhicules", "vehicles", "veículos"),
+}
+
+
+def read_interface_language(path: Path) -> str:
+    try:
+        value = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return "fr"
+    return value if value in _TELEGRAM_LANGUAGES else "fr"
+
+
+def telegram_report_caption(filename: str, language: str) -> str:
+    return f"{_TELEGRAM_LANGUAGES.get(language, _TELEGRAM_LANGUAGES['fr'])[7]} Traffic AI · {filename}"
+
+
+def telegram_alert_caption(payload: dict, language: str) -> str:
+    camera, location, zone, vehicle_class, clock, occupancy, vehicles, _, wrong, presence, threshold, restricted, approach, stopped, median, duration, distance, reminder, manual = _TELEGRAM_LANGUAGES.get(language, _TELEGRAM_LANGUAGES["fr"])
+    index = {"fr": 0, "en": 1, "pt": 2}.get(language, 0)
+    alert = payload["alert"]
+    event_type = alert.get("type") or "VEHICULE IMMOBILE"
+    key = alert.get("kind") or event_type
+    icon, *titles = _TELEGRAM_EVENTS.get(key, ("⚠️", event_type, event_type, event_type))
+    lines = [
+        f"{icon} {titles[index]}",
+        f"{camera}: {payload['camera']}",
+        f"{location}: {payload['location']}",
+        f"{zone}: {alert['zone']}",
+    ]
+    if key.startswith("capacity-"):
+        lines.append(f"{occupancy}: {alert['present']} / {alert['capacity']} {vehicles}")
+    else:
+        class_name = alert.get("class", "")
+        lines.append(f"{vehicle_class}: {_TELEGRAM_CLASSES.get(class_name, (class_name,) * 3)[index]}")
+        seconds = float(alert.get("seconds", 0))
+        if key == "SENS INVERSE":
+            lines.append(wrong.format(line=alert.get("line", alert["zone"])))
+        elif key == "ATTENTE MAXIMALE ATTEINTE":
+            lines.append(f"{presence}: {seconds:.1f} s · {threshold}: {alert['threshold_s']:g} s")
+        elif key == "RALENTISSEMENT PERSISTANT":
+            lines.append(f"{median}: {alert['median_kmh']:.1f} km/h · {occupancy}: {alert['occupancy_percent']}% · {duration}: {seconds:.1f} s")
+        else:
+            detail = {"ZONE INTERDITE": restricted, "APPROCHE ZONE INTERDITE": approach}.get(key, stopped)
+            lines.append(f"{detail}: {seconds:.1f} s")
+            if key == "APPROCHE ZONE INTERDITE" and alert.get("distance_m") is not None:
+                lines.append(f"{distance}: {alert['distance_m']:g} m")
+    lines.append(f"{clock}: {payload['timestamp']}")
+    if not key.startswith("capacity-"):
+        lines.append(reminder.format(seconds=payload["reminder_interval"]) if payload["automatic"] else manual)
+    return "\n".join(lines)

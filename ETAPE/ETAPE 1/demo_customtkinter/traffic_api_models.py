@@ -54,6 +54,8 @@ class ControlPayload(APIContract):
     traces: bool | None = None
     speed_labels: bool | None = None
     crop_click: bool | None = None
+    slowdown_heatmap_opacity: int | None = Field(default=None, ge=0, le=100)
+    slowdown_source: str | None = None
     person_blur: bool | None = None
     person_blur_source: str | None = None
     x: float | None = None
@@ -77,7 +79,7 @@ class ControlPayload(APIContract):
 
 
 class ControlRequest(APIContract):
-    action: Literal["load_source", "load_profile", "zone_settings", "select_model", "start", "pause", "reset", "record", "manual_alert", "select_track", "save_config", "options", "camera_location"]
+    action: Literal["load_source", "load_profile", "zone_settings", "select_model", "start", "pause", "finish_analysis", "reset", "record", "manual_alert", "select_track", "save_config", "options", "camera_location"]
     payload: ControlPayload = Field(default_factory=ControlPayload)
 
 
