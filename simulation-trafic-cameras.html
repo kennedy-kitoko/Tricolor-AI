@@ -8,11 +8,15 @@
 :root{box-sizing:border-box;--bg:#0f1214;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 html,body{margin:0;height:100%;background:var(--bg);color-scheme:dark}
 body{display:flex;align-items:center;justify-content:center}
-canvas{width:100%;max-width:1450px;height:auto;display:block}
+#wrap{width:100%;max-width:1450px}
+canvas{width:100%;height:auto;display:block}
+#bar{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:10px}
+button{background:#1d2124;color:#eef1ee;border:1px solid rgba(143,224,47,.4);border-radius:8px;padding:7px 14px;font:600 14px system-ui,sans-serif;cursor:pointer}
+button.on{background:#8fe02f;color:#10140c;border-color:#8fe02f}
 </style>
 </head>
 <body>
-<canvas id="c" role="img" aria-label="Simulation de trafic et d’alerte pour un véhicule immobilisé"></canvas>
+<div id="wrap"><canvas id="c"></canvas><div id="bar"><button data-k="alt" class="on">Alterner</button><button data-k="jam">Embouteillage</button><button data-k="speed">Excès de vitesse</button><button data-k="crash">Accident</button><button data-k="road">Route cassée</button><button data-k="wrong">Contresens</button><button data-k="stop">Véhicule immobilisé</button></div></div>
 <script>
 const W=1450,H=576,dpr=Math.min(window.devicePixelRatio||1,2);
 const cv=document.getElementById('c');cv.width=W*dpr;cv.height=H*dpr;
@@ -38,7 +42,7 @@ const dim=[{x:300,y:113,t:'car',v:-40},{x:910,y:113,t:'van',v:-40},{x:1500,y:113
 const cams=[
   {x:632,y:83, a:170*D, h:17*D, r:820},
   {x:688,y:260,a:0,     h:24*D, r:900},
-  {x:688,y:392,a:11*D,  h:17*D, r:800}
+  {x:688,y:392,a:-3*D,  h:23*D, r:820}
 ];
 function inCone(c,px,py){
   const dx=px-c.x,dy=py-c.y,d=Math.hypot(dx,dy);
@@ -128,23 +132,62 @@ function drawPole(){
 
 const clamp=x=>Math.max(0,Math.min(1,x));
 const G='#8fe02f';
-let st='normal',tS=0,inc=null;
-// scénario : trafic normal → véhicule arrêté → alerte → diagramme → reprise
+let st='normal',tS=0,inc=null,evt='stop',mode='alt',kIdx=0,ww=null,blockL3=false;
+const KINDS=['wrong','stop','jam','speed','crash','road'],EV_IDX={stop:0,wrong:1,speed:2,crash:3,road:4,jam:5};
+const KMH=.5,COUNT_X=520,SPD=107;
+let jamOn=false,jamN=0,jamV=0,cr=null,rd=null,adet=false,aD=0,simT=0;
+const cnt={l:[0,0,0],cls:{car:0,van:0,truck:0,bus:0},times:[],fl:[-9,-9,-9]};
+function countVeh(l,t){cnt.l[l]++;cnt.cls[t]++;cnt.times.push(simT);cnt.fl[l]=simT;}
+function reviveLane3(){let x=-120;vehicles.filter(v=>v.lane===2&&v.gone).forEach(v=>{v.gone=false;v.t=pick(2);v.x=x-types[v.t].w/2;v.sp=v.v;v.stop=false;x-=types[v.t].w+rnd(120,240);});}
+function updCrash(dt){
+  const B=cr.B;let px=B.x;B.x+=B.v*dt;if(B.v>0&&px<COUNT_X&&B.x>=COUNT_X)countVeh(2,'car');
+  cr.t+=dt;
+  if(!cr.A&&cr.t>7.3)cr.A={x:-80,y:322,t:'car',v:220,sp:220};
+  const A=cr.A;
+  if(A){px=A.x;A.x+=A.v*dt;if(A.v>0&&px<COUNT_X&&A.x>=COUNT_X)countVeh(2,'car');
+    if(!cr.hit&&A.x+26>=B.x-26){cr.hit=true;cr.hitT=0;A.v=0;B.v=0;A.x=B.x-52;adet=true;aD=0;}}
+  if(cr.hit)cr.hitT+=dt;
+  if(cr.go&&A&&A.x>W+100&&B.x>W+100){cr=null;blockL3=false;reviveLane3();}
+}
+// scénario : trafic normal → événement → alerte → diagramme → reprise
 function scenario(dt){
-  tS+=dt;
-  if(st==='normal'&&tS>5){
-    const c=vehicles.find(v=>v.lane===2&&v.t==='car'&&v.x>950&&v.x<1200);
-    if(c){inc=c;c.stop=true;st='incident';tS=0;}
-  }else if(st==='incident'&&tS>6.5){st='diagram';tS=0;}
-  else if(st==='diagram'&&tS>9){inc.stop=false;st='resume';tS=0;}
-  else if(st==='resume'&&tS>7){st='normal';tS=0;inc=null;}
+  tS+=dt;simT+=dt;if(adet)aD+=dt;
+  if(ww){const px=ww.x;ww.x+=ww.v*dt;if(ww.v>0&&px<COUNT_X&&ww.x>=COUNT_X)countVeh(2,'car');if(ww.det)ww.tD+=dt;
+    if(!ww.det&&(ww.v<0?ww.x<=1250:ww.x>=840)){ww.det=true;ww.tD=0;adet=true;aD=0;}}
+  if(cr)updCrash(dt);
+  if(rd){if(rd.fade){rd.a=Math.max(0,rd.a-dt/3);if(rd.a<=0)rd=null;}else if(rd.a<1)rd.a=Math.min(1,rd.a+dt/1.5);}
+  if(jamOn){const zs=vehicles.filter(v=>!v.gone&&v.x>700&&v.x<W);jamN=zs.length;jamV=zs.length?Math.round(zs.reduce((q,v)=>q+Math.abs(v.sp),0)/zs.length*KMH):0;}
+  if(blockL3)vehicles.forEach(v=>{if(v.lane===2&&!v.gone&&v.x<-80)v.gone=true;});
+  if(ww&&(ww.x<-130||ww.x>W+120)){ww=null;blockL3=false;reviveLane3();}
+  if(st==='normal'&&tS>4){
+    const k=mode==='alt'?KINDS[kIdx]:mode;
+    if(k==='stop'){const c=vehicles.find(v=>v.lane===2&&!v.gone&&v.t==='car'&&v.x>950&&v.x<1200);
+      if(c){inc=c;c.stop=true;st='incident';evt='stop';tS=0;if(mode==='alt')kIdx=(kIdx+1)%KINDS.length;}}
+    else{
+      if(k==='jam'){jamOn=true;st='jam';}else if(k==='road'){rd={x:1010,w:110,a:0,fade:false};st='road';}else{blockL3=true;st='wprep';}
+      evt=k;tS=0;adet=false;aD=0;if(mode==='alt')kIdx=(kIdx+1)%KINDS.length;}
+  }else if(st==='wprep'){
+    if(vehicles.every(v=>v.lane!==2||v.gone)||tS>14){vehicles.forEach(v=>{if(v.lane===2)v.gone=true;});
+      const mk=(x,v)=>({x,y:322,t:'car',v,sp:v});
+      if(evt==='wrong')ww={...mk(W+80,-95),det:false,tD:0};
+      else if(evt==='speed')ww={...mk(-80,215),det:false,tD:0};
+      else cr={B:mk(-80,90),A:null,t:0,hit:false,hitT:0,go:false};
+      st='wrong';tS=0;}
+  }else if(st==='wrong'){if(adet&&aD>5){st='diagram';tS=0;}}
+  else if(st==='jam'){if(!adet){if((jamN>=12&&jamV<35)||tS>18){adet=true;aD=0;}}else if(aD>5){st='diagram';tS=0;}}
+  else if(st==='road'){if(!adet){if(tS>2){adet=true;aD=0;}}else if(aD>5){st='diagram';tS=0;}}
+  else if(st==='incident'&&tS>6.5){st='diagram';tS=0;}
+  else if(st==='diagram'&&tS>9){if(inc)inc.stop=false;jamOn=false;if(rd)rd.fade=true;if(cr&&cr.A){cr.go=true;cr.A.v=110;cr.B.v=110;}st='resume';tS=0;}
+  else if(st==='resume'&&tS>7){st='normal';tS=0;inc=null;adet=false;aD=0;}
 }
 // suivi de véhicule : freinage derrière le véhicule arrêté
 function brake(dt){
   for(let l=0;l<3;l++){
-    const L=vehicles.filter(v=>v.lane===l).sort((a,b)=>a.x-b.x);
+    const L=vehicles.filter(v=>v.lane===l&&!v.gone).sort((a,b)=>a.x-b.x);
     L.forEach((v,i)=>{
       let target=v.v;const ld=L[i+1];
+      if(jamOn&&v.x>1050)target=v.v*0.1;
+      if(rd&&rd.a>.5&&!rd.fade&&v.lane===1&&v.x>rd.x-190&&v.x<rd.x+rd.w/2)target=Math.min(target,45);
       if(ld){const gap=(ld.x-types[ld.t].w/2)-(v.x+types[v.t].w/2);
         if(gap<160)target=Math.max(0,Math.min(target,ld.sp+(gap-26)*1.1));
         if(gap<10)target=0;}
@@ -172,27 +215,109 @@ function panel(x,y,w,h,lines,a,glow,bullet){
   ctx.restore();
 }
 function drawIncident(ov){
+  if(evt!=='stop')return;
   const a1=st==='incident'?clamp((tS-1.2)/.4):st==='diagram'?1-ov:0;
   const a2=st==='incident'?clamp((tS-2.2)/.4):st==='diagram'?1-ov:0;
-  if(a1>0)pill(705,420,260,40,'Véhicule immobilisé',a1);
-  if(a2>0)panel(705,468,340,72,['Alerte transmise au','système de gestion du trafic'],a2,false,false);
+  if(a1>0)pill(705,420,250,40,'Véhicule immobilisé',a1);
+  if(a2>0)panel(705,468,290,72,['Envoyé au système','de gestion du trafic'],a2,false,false);
 }
 function bez(p0,p1,p2,p3,t){const u=1-t;
   return[u*u*u*p0[0]+3*u*u*t*p1[0]+3*u*t*t*p2[0]+t*t*t*p3[0],u*u*u*p0[1]+3*u*u*t*p1[1]+3*u*t*t*p2[1]+t*t*t*p3[1]];}
+function drawWrong(ov,now){
+  if(evt!=='wrong'||!ww||!ww.det)return;
+  const f=1-ov,tD=ww.tD,x=ww.x,y=ww.y,pr=(now/700)%1,a=f*clamp(tD/.3);
+  ctx.save();ctx.strokeStyle='#a6f03a';ctx.lineWidth=3;ctx.globalAlpha=a;ctx.beginPath();ctx.arc(x,y,30,0,7);ctx.stroke();
+  ctx.globalAlpha=a*(1-pr);ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y,30+pr*26,0,7);ctx.stroke();
+  ctx.globalAlpha=a;ctx.strokeStyle=G;ctx.lineWidth=2.4;ctx.setLineDash([9,8]);ctx.beginPath();ctx.moveTo(x-40,y);ctx.lineTo(x-130,y);ctx.stroke();ctx.setLineDash([]);ctx.restore();
+  const a0=f*clamp(tD/.4);
+  if(a0>0){ctx.save();ctx.globalAlpha=a0;
+    ctx.strokeStyle=G;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(560,445);ctx.bezierCurveTo(610,415,640,430,683,396);ctx.stroke();
+    const q=bez([560,445],[610,415],[640,430],[683,396],(now/900)%1);ctx.fillStyle='#d9ff9a';ctx.shadowColor=G;ctx.shadowBlur=10;ctx.beginPath();ctx.arc(q[0],q[1],4,0,7);ctx.fill();ctx.shadowBlur=0;
+    ctx.fillStyle='#1d2124';ctx.strokeStyle=G;ctx.lineWidth=1.6;rr(370,432,190,52,8);ctx.fill();ctx.stroke();
+    ctx.beginPath();ctx.arc(396,458,11,0,7);ctx.stroke();ctx.fillStyle=G;ctx.fillRect(390,456,12,4);
+    ctx.fillStyle='#d9ff9a';ctx.font='700 19px system-ui,sans-serif';ctx.textBaseline='middle';ctx.fillText('CONTRESENS',415,458);ctx.restore();}
+  const a1=f*clamp((tD-.8)/.4),a2=f*clamp((tD-2)/.4);
+  if(a1>0)pill(705,420,290,40,'Conduite à contresens',a1);
+  if(a2>0)panel(705,468,330,72,['Alerte envoyée au système','de gestion du trafic'],a2,false,false);
+  ctx.save();ctx.globalAlpha=f*.9;const r=(now/600)%1;ctx.strokeStyle=G;ctx.lineWidth=2;ctx.beginPath();ctx.arc(686,392,6+r*22,0,7);ctx.stroke();ctx.restore();
+}
+function drawDamage(now){
+  if(!rd||rd.a<=0)return;const x=rd.x,y=260;
+  ctx.save();ctx.globalAlpha=rd.a;
+  const Pp=[[-55,-14],[-30,-19],[-5,-12],[22,-18],[52,-10],[57,8],[30,17],[2,12],[-28,18],[-52,10]];
+  ctx.fillStyle='#07090a';ctx.beginPath();Pp.forEach((p,i)=>i?ctx.lineTo(x+p[0],y+p[1]):ctx.moveTo(x+p[0],y+p[1]));ctx.closePath();ctx.fill();
+  ctx.strokeStyle='#6f757b';ctx.lineWidth=1.3;ctx.beginPath();
+  [[-55,-14,-80,-22],[-30,-19,-38,-28],[22,-18,30,-27],[57,8,82,14],[-52,10,-76,19],[30,17,36,27],[-28,18,-30,28],[52,-10,70,-20]].forEach(([a1,b1,c1,d1])=>{ctx.moveTo(x+a1,y+b1);ctx.lineTo(x+(a1+c1)/2+3,y+(b1+d1)/2-3);ctx.lineTo(x+c1,y+d1);});
+  ctx.stroke();ctx.fillStyle='#4b5055';[[-20,-4],[10,3],[28,-6],[-6,8]].forEach(([dx,dy])=>{ctx.fillRect(x+dx,y+dy,3,2);});ctx.restore();
+}
+function drawDamageUI(ov){
+  if(!rd||!adet||evt!=='road')return;const x=rd.x,y=260;
+  ctx.save();ctx.globalAlpha=(1-ov)*rd.a;ctx.strokeStyle='#a6f03a';ctx.lineWidth=2;ctx.setLineDash([8,6]);ctx.strokeRect(x-82,y-34,164,68);ctx.setLineDash([]);
+  ctx.fillStyle='#1d2124';rr(x-62,y-66,124,24,6);ctx.fill();ctx.strokeStyle=G;ctx.lineWidth=1.4;ctx.stroke();
+  ctx.fillStyle='#d9ff9a';ctx.font='700 14px system-ui,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('Route dégradée',x,y-54);ctx.textAlign='left';ctx.restore();
+}
+function drawJamZone(){
+  if(!jamOn&&!(adet&&evt==='jam'))return;
+  const sl=vehicles.filter(v=>!v.gone&&v.sp<35&&v.x>650&&v.x<W);if(!sl.length)return;
+  const qx=Math.min(...sl.map(v=>v.x-types[v.t].w/2))-10;
+  ctx.save();ctx.fillStyle='rgba(255,70,60,.2)';ctx.fillRect(qx,172,W-qx,176);ctx.strokeStyle='rgba(255,110,100,.85)';ctx.lineWidth=1.5;ctx.setLineDash([8,6]);ctx.strokeRect(qx,172,W-qx,176);ctx.setLineDash([]);ctx.restore();
+}
+function drawSpeedTag(ov,now){
+  if(evt!=='speed'||!ww||!ww.det)return;const f=1-ov,x=ww.x,y=ww.y;
+  ctx.save();ctx.globalAlpha=f;ctx.strokeStyle='#f3c316';ctx.lineWidth=3;ctx.beginPath();ctx.arc(x,y,30,0,7);ctx.stroke();
+  ctx.fillStyle='#1d2124';rr(x-54,y-68,108,30,8);ctx.fill();ctx.lineWidth=1.6;ctx.stroke();
+  ctx.fillStyle='#f3c316';ctx.font='700 20px system-ui,sans-serif';ctx.textBaseline='middle';ctx.textAlign='center';ctx.fillText(SPD+' km/h',x,y-52);ctx.textAlign='left';
+  ctx.strokeStyle=G;ctx.lineWidth=2.4;ctx.setLineDash([9,8]);ctx.beginPath();ctx.moveTo(x-40,y);ctx.lineTo(x-130,y);ctx.stroke();ctx.restore();
+}
+function drawCrashCars(now){
+  if(!cr)return;[cr.A,cr.B].forEach(c=>{if(c){drawVehicle(c,1);if(cr.hit)drawBox(c);}});
+  if(cr.hit&&Math.floor(now/350)%2===0)[cr.A,cr.B].forEach(c=>{if(!c)return;ctx.fillStyle='#f3c316';[[-26,-12],[-26,12],[26,-12],[26,12]].forEach(([dx,dy])=>{ctx.beginPath();ctx.arc(c.x+dx,c.y+dy,3.2,0,7);ctx.fill();});});
+}
+function drawCrashFx(ov,now){
+  if(!cr||!cr.hit||!cr.A)return;const f=1-ov,h=cr.hitT,y=cr.B.y,x=cr.B.x-26;
+  if(h<1.2&&!cr.go){ctx.save();ctx.strokeStyle='rgba(243,195,22,'+(1-h/1.2)+')';ctx.lineWidth=3;ctx.beginPath();ctx.arc(x,y,10+h*90,0,7);ctx.stroke();ctx.lineWidth=2;
+    for(let k=0;k<8;k++){const an=k*Math.PI/4+.3,r1=14+h*60,r2=r1+12;ctx.beginPath();ctx.moveTo(x+Math.cos(an)*r1,y+Math.sin(an)*r1);ctx.lineTo(x+Math.cos(an)*r2,y+Math.sin(an)*r2);ctx.stroke();}ctx.restore();}
+  ctx.save();ctx.globalAlpha=f*clamp(h/.4);ctx.strokeStyle='#a6f03a';ctx.lineWidth=3;ctx.beginPath();ctx.ellipse((cr.A.x+cr.B.x)/2,y,62,32,0,0,7);ctx.stroke();ctx.restore();
+}
+function drawEvt(ov,now){
+  if(!adet||evt==='stop'||evt==='wrong')return;
+  const f=1-ov,t=aD,a1=f*clamp((t-.5)/.4),a2=f*clamp((t-1.7)/.4);let title,pw,w=420,lines;
+  if(evt==='speed'){title='Excès de vitesse';pw=235;lines=['Mesuré : '+SPD+' km/h (limite 80 km/h)','Alerte envoyée au centre de gestion'];}
+  else if(evt==='crash'){title='Accident probable';pw=245;lines=['Collision détectée sur la voie 3','Secours et gestion du trafic alertés'];}
+  else if(evt==='road'){title='Route dégradée détectée';pw=300;lines=['Zone endommagée sur la voie 2','Signalé au service de voirie'];}
+  else{title='Embouteillage détecté';pw=275;lines=[jamN+' véhicules · '+jamV+' km/h en moyenne','Alerte envoyée au centre de gestion'];}
+  if(a1>0)pill(705,420,pw,40,title,a1);
+  if(a2>0)panel(705,468,w,72,lines,a2,false,false);
+}
+function drawCountLine(now){
+  ctx.save();ctx.strokeStyle='rgba(143,224,47,.85)';ctx.lineWidth=2;ctx.setLineDash([6,6]);ctx.beginPath();ctx.moveTo(COUNT_X,168);ctx.lineTo(COUNT_X,352);ctx.stroke();ctx.setLineDash([]);
+  [198,260,322].forEach((y,l)=>{const d=simT-cnt.fl[l];if(d<.35){ctx.fillStyle='rgba(166,240,58,'+(.8*(1-d/.35))+')';ctx.beginPath();ctx.arc(COUNT_X,y,18*(1+d*2),0,7);ctx.fill();}});
+  ctx.font='700 12px system-ui,sans-serif';ctx.fillStyle=G;ctx.textBaseline='middle';ctx.fillText('Ligne de comptage',COUNT_X-60,160);ctx.restore();
+}
+function drawCount(now){
+  const x=20,y=14,w=300,h=132,tot=cnt.l[0]+cnt.l[1]+cnt.l[2],rate=Math.round(cnt.times.filter(t=>simT-t<60).length*60/Math.min(60,Math.max(10,simT)));
+  ctx.save();ctx.fillStyle='rgba(16,20,18,.88)';ctx.strokeStyle='rgba(143,224,47,.5)';ctx.lineWidth=1.4;rr(x,y,w,h,10);ctx.fill();ctx.stroke();
+  ctx.textBaseline='middle';ctx.font='700 14px system-ui,sans-serif';ctx.fillStyle=G;ctx.fillText('COMPTAGE DES VÉHICULES',x+14,y+18);
+  ctx.font='600 15px system-ui,sans-serif';ctx.fillStyle='#eef1ee';
+  ctx.fillText('Voie 1 : '+cnt.l[0]+'   Voie 2 : '+cnt.l[1]+'   Voie 3 : '+cnt.l[2],x+14,y+44);
+  ctx.fillText('Total : '+tot+'  ·  Débit : '+rate+' véh/min',x+14,y+68);
+  ctx.fillStyle='#b8c2b4';ctx.fillText('Voitures '+cnt.cls.car+' · Utilitaires '+cnt.cls.van,x+14,y+92);
+  ctx.fillText('Camions '+cnt.cls.truck+' · Bus '+cnt.cls.bus,x+14,y+114);ctx.restore();
+}
 function drawDiagram(ov,tt){
   if(ov<=0)return;
   const NX=860,NY=190;
-  const pills=[['Véhicule immobilisé',270],['Circulation à contresens',288],['Débris sur la chaussée',277],['Forte congestion',220]];
+  const pills=[['Véhicule immobilisé',250],['Conduite à contresens',290],['Excès de vitesse',235],['Accident probable',245],['Route dégradée',230],['Embouteillage',215]];
   ctx.save();
   pills.forEach((p,i)=>{
-    const a=ov*clamp((tt-.2-i*.25)/.4),y=85+i*53;
+    const hi=i===EV_IDX[evt],a=ov*clamp((tt-.2-i*.2)/.4)*(hi?1:.55),y=66+i*47;
     ctx.globalAlpha=a;ctx.strokeStyle=G;ctx.lineWidth=2;
     ctx.beginPath();ctx.moveTo(330+p[1],y+20);ctx.lineTo(640,y+20);ctx.stroke();
     pill(330,y,p[1],40,p[0],a);
   });
   const la=ov*clamp((tt-1)/.4);
   ctx.globalAlpha=la;ctx.strokeStyle=G;ctx.lineWidth=2.5;
-  ctx.beginPath();ctx.moveTo(640,105);ctx.lineTo(640,265);ctx.moveTo(640,185);ctx.lineTo(NX,NY);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(640,86);ctx.lineTo(640,320);ctx.moveTo(640,185);ctx.lineTo(NX,NY);ctx.stroke();
   ctx.fillStyle=G;ctx.beginPath();ctx.arc(750,187,4,0,7);ctx.fill();
   // nœud central
   ctx.fillStyle='#101412';ctx.lineWidth=2.5;ctx.beginPath();ctx.arc(NX,NY,15,0,7);ctx.fill();ctx.stroke();
@@ -218,15 +343,18 @@ function drawDiagram(ov,tt){
   }
   ctx.restore();
 }
+document.getElementById('bar').onclick=e=>{const k=e.target.dataset.k;if(!k)return;mode=k;[...e.currentTarget.children].forEach(b=>b.classList.toggle('on',b.dataset.k===k));};
 let last=performance.now();
 function frame(now){
   const dt=Math.min((now-last)/1000,.05);last=now;
   // mise à jour
   scenario(dt);brake(dt);
-  const minX=[0,0,0].map((_,l)=>Math.min(...vehicles.filter(v=>v.lane===l).map(v=>v.x-types[v.t].w/2)));
+  const minX=[0,0,0].map((_,l)=>Math.min(...vehicles.filter(v=>v.lane===l&&!v.gone).map(v=>v.x-types[v.t].w/2)));
   vehicles.forEach(v=>{
-    v.x+=v.sp*dt;
+    if(v.gone)return;
+    const px=v.x;v.x+=v.sp*dt;if(px<COUNT_X&&v.x>=COUNT_X)countVeh(v.lane,v.t);
     if(v.x-types[v.t].w/2>W+60){
+      if(blockL3&&v.lane===2){v.gone=true;return;}
       const l=v.lane;v.t=pick(l);
       const w=types[v.t].w;v.x=minX[l]-rnd(120,260)-w/2;minX[l]=v.x-w/2;v.sp=v.v;v.stop=false;
     }
@@ -235,18 +363,21 @@ function frame(now){
 
   drawRoad();
   dim.forEach(d=>drawVehicle(d,.35));
-  cams.forEach(drawCone);
-  vehicles.forEach(v=>drawVehicle(v,1));
-  if(st==='incident'||st==='diagram'){if(inc)drawBox(inc);}
-  else vehicles.forEach(v=>{if(v.lane===2&&cams.some(c=>inCone(c,v.x,v.y)))drawBox(v);});
+  cams.forEach(drawCone);drawDamage(now);drawJamZone();drawCountLine(now);
+  vehicles.forEach(v=>{if(!v.gone)drawVehicle(v,1);});if(ww)drawVehicle(ww,1);drawCrashCars(now);
+  if((st==='incident'||st==='diagram')&&inc){drawBox(inc);}
+  else vehicles.forEach(v=>{if(!v.gone&&v.lane===2&&cams.some(c=>inCone(c,v.x,v.y)))drawBox(v);});
+  if(ww&&(ww.det||inCone(cams[1],ww.x,ww.y)))drawBox(ww);
   const ov=st==='diagram'?clamp(tS/.8):st==='resume'?clamp(1-tS/.8):0;
   if(ov>0){ctx.fillStyle='rgba(12,14,16,'+(.62*ov)+')';ctx.fillRect(0,0,W,H);}
   drawPole();
   drawIncident(ov);
+  drawWrong(ov,now);drawSpeedTag(ov,now);drawCrashFx(ov,now);drawDamageUI(ov);drawEvt(ov,now);
   drawDiagram(ov,st==='diagram'?tS:9);
   // fondu en haut
   const g=ctx.createLinearGradient(0,0,0,70);g.addColorStop(0,'rgba(15,18,20,1)');g.addColorStop(1,'rgba(15,18,20,0)');
   ctx.fillStyle=g;ctx.fillRect(0,0,W,70);
+  drawCount(now);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
