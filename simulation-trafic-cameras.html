@@ -16,7 +16,7 @@ button.on{background:#8fe02f;color:#10140c;border-color:#8fe02f}
 </style>
 </head>
 <body>
-<div id="wrap"><canvas id="c"></canvas><div id="bar"><button data-k="alt" class="on">Alterner</button><button data-k="jam">Embouteillage</button><button data-k="speed">Excès de vitesse</button><button data-k="crash">Accident</button><button data-k="road">Route cassée</button><button data-k="wrong">Contresens</button><button data-k="stop">Véhicule immobilisé</button></div></div>
+<div id="wrap"><canvas id="c"></canvas><div id="bar"><button data-k="alt" class="on">Alterner</button><button data-k="jam">Embouteillage</button><button data-k="speed">Excès de vitesse</button><button data-k="crash">Accident</button><button data-k="road">Route cassée</button><button data-k="redlight">Feu rouge grillé</button><button data-k="ped">Piéton hors passage</button><button data-k="pedgreen">Piéton au feu vert</button><button data-k="wrong">Contresens</button><button data-k="stop">Véhicule immobilisé</button></div></div>
 <script>
 const W=1450,H=576,dpr=Math.min(window.devicePixelRatio||1,2);
 const cv=document.getElementById('c');cv.width=W*dpr;cv.height=H*dpr;
@@ -133,7 +133,9 @@ function drawPole(){
 const clamp=x=>Math.max(0,Math.min(1,x));
 const G='#8fe02f';
 let st='normal',tS=0,inc=null,evt='stop',mode='alt',kIdx=0,ww=null,blockL3=false;
-const KINDS=['wrong','stop','jam','speed','crash','road'],EV_IDX={stop:0,wrong:1,speed:2,crash:3,road:4,jam:5};
+const KINDS=['wrong','stop','jam','speed','crash','road','redlight','ped','pedgreen'],EV_IDX={stop:0,wrong:1,speed:2,crash:3,road:4,jam:5,redlight:6,ped:7,pedgreen:8};
+const STOPX=1105,LY=[198,260,322];
+let lt='g',peds=[],flashT=-9;
 const KMH=.5,COUNT_X=520,SPD=107;
 let jamOn=false,jamN=0,jamV=0,cr=null,rd=null,adet=false,aD=0,simT=0;
 const cnt={l:[0,0,0],cls:{car:0,van:0,truck:0,bus:0},times:[],fl:[-9,-9,-9]};
@@ -153,32 +155,40 @@ function updCrash(dt){
 function scenario(dt){
   tS+=dt;simT+=dt;if(adet)aD+=dt;
   if(ww){const px=ww.x;ww.x+=ww.v*dt;if(ww.v>0&&px<COUNT_X&&ww.x>=COUNT_X)countVeh(2,'car');if(ww.det)ww.tD+=dt;
-    if(!ww.det&&(ww.v<0?ww.x<=1250:ww.x>=840)){ww.det=true;ww.tD=0;adet=true;aD=0;}}
+    if(evt==='redlight')lt=ww.x<650?'g':ww.x<1000?'y':ww.x<1300?'r':'g';
+    if(!ww.det&&(ww.run?(ww.x+26>=STOPX&&lt==='r'):(ww.v<0?ww.x<=1250:ww.x>=840))){ww.det=true;ww.tD=0;adet=true;aD=0;if(ww.run)flashT=simT;}}
+  peds.forEach(p=>{if(!p.done){p.y+=p.v*dt;p.ph+=dt*6;if(p.y<=p.tgt){p.y=p.tgt;p.done=true;p.dT=0;}}else p.dT+=dt;});
+  if(peds.length&&peds.every(p=>p.done&&p.dT>1.2))peds=[];
+  if(peds.length&&!adet&&peds.some(p=>p.y<352)){adet=true;aD=0;}
   if(cr)updCrash(dt);
   if(rd){if(rd.fade){rd.a=Math.max(0,rd.a-dt/3);if(rd.a<=0)rd=null;}else if(rd.a<1)rd.a=Math.min(1,rd.a+dt/1.5);}
   if(jamOn){const zs=vehicles.filter(v=>!v.gone&&v.x>700&&v.x<W);jamN=zs.length;jamV=zs.length?Math.round(zs.reduce((q,v)=>q+Math.abs(v.sp),0)/zs.length*KMH):0;}
   if(blockL3)vehicles.forEach(v=>{if(v.lane===2&&!v.gone&&v.x<-80)v.gone=true;});
-  if(ww&&(ww.x<-130||ww.x>W+120)){ww=null;blockL3=false;reviveLane3();}
+  if(ww&&(ww.x<-130||ww.x>W+120)){ww=null;blockL3=false;reviveLane3();lt='g';}
   if(st==='normal'&&tS>4){
     const k=mode==='alt'?KINDS[kIdx]:mode;
     if(k==='stop'){const c=vehicles.find(v=>v.lane===2&&!v.gone&&v.t==='car'&&v.x>950&&v.x<1200);
       if(c){inc=c;c.stop=true;st='incident';evt='stop';tS=0;if(mode==='alt')kIdx=(kIdx+1)%KINDS.length;}}
     else{
-      if(k==='jam'){jamOn=true;st='jam';}else if(k==='road'){rd={x:1010,w:110,a:0,fade:false};st='road';}else{blockL3=true;st='wprep';}
+      if(k==='jam'){jamOn=true;st='jam';}else if(k==='road'){rd={x:1010,w:110,a:0,fade:false};st='road';}
+      else if(k==='ped'){peds=[{x:950,y:384,v:-34,tgt:146,ph:0,done:false,dT:0}];st='ped';}
+      else if(k==='pedgreen'){peds=[{x:1130,y:384,v:-30,tgt:146,ph:0,done:false,dT:0},{x:1152,y:398,v:-30,tgt:146,ph:2,done:false,dT:0},{x:1174,y:390,v:-30,tgt:146,ph:4,done:false,dT:0}];st='ped';}
+      else{blockL3=true;st='wprep';}
       evt=k;tS=0;adet=false;aD=0;if(mode==='alt')kIdx=(kIdx+1)%KINDS.length;}
   }else if(st==='wprep'){
     if(vehicles.every(v=>v.lane!==2||v.gone)||tS>14){vehicles.forEach(v=>{if(v.lane===2)v.gone=true;});
       const mk=(x,v)=>({x,y:322,t:'car',v,sp:v});
       if(evt==='wrong')ww={...mk(W+80,-95),det:false,tD:0};
       else if(evt==='speed')ww={...mk(-80,215),det:false,tD:0};
+      else if(evt==='redlight')ww={...mk(-80,140),det:false,tD:0,run:true};
       else cr={B:mk(-80,90),A:null,t:0,hit:false,hitT:0,go:false};
       st='wrong';tS=0;}
-  }else if(st==='wrong'){if(adet&&aD>5){st='diagram';tS=0;}}
+  }else if(st==='wrong'||st==='ped'){if(adet&&aD>5){st='diagram';tS=0;}}
   else if(st==='jam'){if(!adet){if((jamN>=12&&jamV<35)||tS>18){adet=true;aD=0;}}else if(aD>5){st='diagram';tS=0;}}
   else if(st==='road'){if(!adet){if(tS>2){adet=true;aD=0;}}else if(aD>5){st='diagram';tS=0;}}
   else if(st==='incident'&&tS>6.5){st='diagram';tS=0;}
   else if(st==='diagram'&&tS>9){if(inc)inc.stop=false;jamOn=false;if(rd)rd.fade=true;if(cr&&cr.A){cr.go=true;cr.A.v=110;cr.B.v=110;}st='resume';tS=0;}
-  else if(st==='resume'&&tS>7){st='normal';tS=0;inc=null;adet=false;aD=0;}
+  else if(st==='resume'&&tS>7){st='normal';tS=0;inc=null;adet=false;aD=0;lt='g';peds=[];}
 }
 // suivi de véhicule : freinage derrière le véhicule arrêté
 function brake(dt){
@@ -187,6 +197,8 @@ function brake(dt){
     L.forEach((v,i)=>{
       let target=v.v;const ld=L[i+1];
       if(jamOn&&v.x>1050)target=v.v*0.1;
+      if(lt!=='g'){const sd=STOPX-(v.x+types[v.t].w/2);if(sd>-2&&(lt==='r'||(lt==='y'&&sd>45)))target=Math.min(target,Math.max(0,sd-6)*1.8);}
+      peds.forEach(p=>{if(p.y<356&&p.y>164&&Math.abs(p.y-LY[l])<40){const d=p.x-(v.x+types[v.t].w/2);if(d>-6&&d<150)target=Math.min(target,Math.max(0,(d-16)*1.7));}});
       if(rd&&rd.a>.5&&!rd.fade&&v.lane===1&&v.x>rd.x-190&&v.x<rd.x+rd.w/2)target=Math.min(target,45);
       if(ld){const gap=(ld.x-types[ld.t].w/2)-(v.x+types[v.t].w/2);
         if(gap<160)target=Math.max(0,Math.min(target,ld.sp+(gap-26)*1.1));
@@ -285,9 +297,44 @@ function drawEvt(ov,now){
   if(evt==='speed'){title='Excès de vitesse';pw=235;lines=['Mesuré : '+SPD+' km/h (limite 80 km/h)','Alerte envoyée au centre de gestion'];}
   else if(evt==='crash'){title='Accident probable';pw=245;lines=['Collision détectée sur la voie 3','Secours et gestion du trafic alertés'];}
   else if(evt==='road'){title='Route dégradée détectée';pw=300;lines=['Zone endommagée sur la voie 2','Signalé au service de voirie'];}
+  else if(evt==='redlight'){title='Feu rouge grillé';pw=225;lines=['Passage au rouge détecté · voie 3','Événement transmis pour vérification'];w=450;}
+  else if(evt==='ped'){title='Piéton hors passage protégé';pw=335;lines=['Traversée en pleine voie · voies 1 à 3','Véhicules ralentis · alerte envoyée'];w=470;}
+  else if(evt==='pedgreen'){title='Piéton pendant le feu vert';pw=315;lines=['Feu vert véhicules · feu piéton rouge','Conflit piéton–véhicule signalé'];w=450;}
   else{title='Embouteillage détecté';pw=275;lines=[jamN+' véhicules · '+jamV+' km/h en moyenne','Alerte envoyée au centre de gestion'];}
   if(a1>0)pill(705,420,pw,40,title,a1);
   if(a2>0)panel(705,468,w,72,lines,a2,false,false);
+}
+function drawCrossing(now){
+  ctx.save();ctx.fillStyle='rgba(235,238,240,.55)';
+  for(let y=172;y<350;y+=16)ctx.fillRect(1120,y,60,8);
+  ctx.fillStyle=COLL[lt];ctx.fillRect(STOPX-2,168,5,184);
+  [[1068,128],[1068,402]].forEach(([x,y])=>{
+    ctx.strokeStyle='#6f747d';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x,y+(y>300?-24:24));ctx.lineTo(x,y+(y>300?-40:40));ctx.stroke();
+    ctx.fillStyle='#15181a';ctx.strokeStyle='#6f747d';ctx.lineWidth=1.4;rr(x-10,y-26,20,52,5);ctx.fill();ctx.stroke();
+    [['r','#e5483d',-14],['y','#f3c316',0],['g','#52e05a',14]].forEach(([k,c,dy])=>{ctx.fillStyle=lt===k?c:'#33383c';ctx.beginPath();ctx.arc(x,y+dy,5.4,0,7);ctx.fill();});});
+  if(evt==='pedgreen'&&peds.length){ctx.fillStyle='#15181a';ctx.strokeStyle='#6f747d';rr(1112,386,22,32,5);ctx.fill();ctx.stroke();
+    ctx.fillStyle='#e5483d';ctx.beginPath();ctx.arc(1123,395,3.6,0,7);ctx.fill();ctx.fillRect(1120.5,400,5,10);}
+  ctx.restore();
+}
+const COLL={g:'#52e05a',y:'#f3c316',r:'#e5483d'};
+function drawPeds(ov,now){
+  peds.forEach(p=>{
+    ctx.save();ctx.translate(p.x,p.y);
+    ctx.fillStyle='rgba(0,0,0,.25)';ctx.beginPath();ctx.ellipse(1,2,8,5,0,0,7);ctx.fill();
+    const sw=Math.sin(p.ph)*3;ctx.fillStyle='#cfd3d6';ctx.beginPath();ctx.arc(-3,sw,2.6,0,7);ctx.arc(3,-sw,2.6,0,7);ctx.fill();
+    ctx.fillStyle='#f2f4f5';ctx.beginPath();ctx.ellipse(0,0,9,5.2,Math.PI/2,0,7);ctx.fill();
+    ctx.fillStyle='#2a2c2e';ctx.beginPath();ctx.arc(0,-1,3.4,0,7);ctx.fill();
+    if(adet&&!p.done||adet&&p.done&&p.dT<1){ctx.globalAlpha=1-ov;ctx.strokeStyle='#f3c316';ctx.lineWidth=2.2;ctx.beginPath();ctx.arc(0,0,20,0,7);ctx.stroke();}
+    ctx.restore();});
+}
+function drawRun(ov,now){
+  if(evt!=='redlight')return;
+  if(simT-flashT<.2){ctx.save();ctx.fillStyle='rgba(255,255,255,'+(.55*(1-(simT-flashT)/.2))+')';ctx.fillRect(0,0,W,H);ctx.restore();}
+  if(!ww||!ww.det)return;const f=1-ov,x=ww.x,y=ww.y;
+  ctx.save();ctx.globalAlpha=f;ctx.strokeStyle='#e5483d';ctx.lineWidth=3;ctx.beginPath();ctx.arc(x,y,30,0,7);ctx.stroke();
+  ctx.strokeStyle=G;ctx.lineWidth=2.4;ctx.setLineDash([9,8]);ctx.beginPath();ctx.moveTo(x-40,y);ctx.lineTo(x-130,y);ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle='#1d2124';rr(x-44,y-64,88,26,7);ctx.fill();ctx.strokeStyle='#e5483d';ctx.lineWidth=1.6;ctx.stroke();
+  ctx.fillStyle='#ff8a80';ctx.font='700 15px system-ui,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('FEU ROUGE',x,y-51);ctx.textAlign='left';ctx.restore();
 }
 function drawCountLine(now){
   ctx.save();ctx.strokeStyle='rgba(143,224,47,.85)';ctx.lineWidth=2;ctx.setLineDash([6,6]);ctx.beginPath();ctx.moveTo(COUNT_X,168);ctx.lineTo(COUNT_X,352);ctx.stroke();ctx.setLineDash([]);
@@ -307,17 +354,17 @@ function drawCount(now){
 function drawDiagram(ov,tt){
   if(ov<=0)return;
   const NX=860,NY=190;
-  const pills=[['Véhicule immobilisé',250],['Conduite à contresens',290],['Excès de vitesse',235],['Accident probable',245],['Route dégradée',230],['Embouteillage',215]];
+  const pills=[['Véhicule immobilisé',250],['Conduite à contresens',290],['Excès de vitesse',235],['Accident probable',245],['Route dégradée',230],['Embouteillage',215],['Feu rouge grillé',225],['Piéton hors passage',265],['Piéton pendant le vert',290]];
   ctx.save();
   pills.forEach((p,i)=>{
-    const hi=i===EV_IDX[evt],a=ov*clamp((tt-.2-i*.2)/.4)*(hi?1:.55),y=66+i*47;
+    const hi=i===EV_IDX[evt],a=ov*clamp((tt-.2-i*.2)/.4)*(hi?1:.55),y=44+i*41;
     ctx.globalAlpha=a;ctx.strokeStyle=G;ctx.lineWidth=2;
-    ctx.beginPath();ctx.moveTo(330+p[1],y+20);ctx.lineTo(640,y+20);ctx.stroke();
-    pill(330,y,p[1],40,p[0],a);
+    ctx.beginPath();ctx.moveTo(330+p[1],y+17);ctx.lineTo(640,y+17);ctx.stroke();
+    pill(330,y,p[1],34,p[0],a);
   });
   const la=ov*clamp((tt-1)/.4);
   ctx.globalAlpha=la;ctx.strokeStyle=G;ctx.lineWidth=2.5;
-  ctx.beginPath();ctx.moveTo(640,86);ctx.lineTo(640,320);ctx.moveTo(640,185);ctx.lineTo(NX,NY);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(640,61);ctx.lineTo(640,385);ctx.moveTo(640,185);ctx.lineTo(NX,NY);ctx.stroke();
   ctx.fillStyle=G;ctx.beginPath();ctx.arc(750,187,4,0,7);ctx.fill();
   // nœud central
   ctx.fillStyle='#101412';ctx.lineWidth=2.5;ctx.beginPath();ctx.arc(NX,NY,15,0,7);ctx.fill();ctx.stroke();
@@ -363,7 +410,7 @@ function frame(now){
 
   drawRoad();
   dim.forEach(d=>drawVehicle(d,.35));
-  cams.forEach(drawCone);drawDamage(now);drawJamZone();drawCountLine(now);
+  cams.forEach(drawCone);drawCrossing(now);drawDamage(now);drawJamZone();drawCountLine(now);
   vehicles.forEach(v=>{if(!v.gone)drawVehicle(v,1);});if(ww)drawVehicle(ww,1);drawCrashCars(now);
   if((st==='incident'||st==='diagram')&&inc){drawBox(inc);}
   else vehicles.forEach(v=>{if(!v.gone&&v.lane===2&&cams.some(c=>inCone(c,v.x,v.y)))drawBox(v);});
@@ -372,7 +419,7 @@ function frame(now){
   if(ov>0){ctx.fillStyle='rgba(12,14,16,'+(.62*ov)+')';ctx.fillRect(0,0,W,H);}
   drawPole();
   drawIncident(ov);
-  drawWrong(ov,now);drawSpeedTag(ov,now);drawCrashFx(ov,now);drawDamageUI(ov);drawEvt(ov,now);
+  drawWrong(ov,now);drawSpeedTag(ov,now);drawRun(ov,now);drawPeds(ov,now);drawCrashFx(ov,now);drawDamageUI(ov);drawEvt(ov,now);
   drawDiagram(ov,st==='diagram'?tS:9);
   // fondu en haut
   const g=ctx.createLinearGradient(0,0,0,70);g.addColorStop(0,'rgba(15,18,20,1)');g.addColorStop(1,'rgba(15,18,20,0)');
