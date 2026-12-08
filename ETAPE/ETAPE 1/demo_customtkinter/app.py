@@ -4,6 +4,8 @@ import json
 import logging
 import math
 import os
+import hashlib
+import subprocess
 import queue
 import shutil
 import threading
@@ -24,12 +26,46 @@ import torch
 import supervision as sv
 
 from traffic_capture import CAMERA_PREFIX, VIDEO_EXTENSIONS, discover_camera_sources, open_video_capture
+from traffic_video_layers import TRACE_THICKNESS, Observation, VideoLayers
 from traffic_slowdown import LaneSlowdown, SlowdownMonitor
 from traffic_plate import PlateOCR
 from traffic_models import (
     AdaptiveConfig, DIRECTIONS, LineMetrics, NO_ZONES, ProcessingReport, SourceSpec,
     ZoneMetrics, ZoneProfile, ZoneWaitAlert, approach_polygons, read_interface_language, telegram_alert_caption,
 )
+
+
+def draw_movement(video_layers, image, lines, now):
+    route = video_layers.options["route"]
+    origin, _, destination = route.partition(" → ")
+    if origin == destination or origin not in lines or destination not in lines:
+        return
+    height, width = image.shape[:2]
+    start, end = (np.mean(lines[name], axis=0) for name in (origin, destination))
+    manual = getattr(video_layers, "movement_points", None)
+    points = manual[1] if manual and manual[0] == route else []
+    polygon = np.rint([start, *points, end]).astype(np.int32)
+    polygon[:, 0] = np.clip(polygon[:, 0], 0, width - 1)
+    polygon[:, 1] = np.clip(polygon[:, 1], 0, height - 1)
+    cv2.polylines(image, [polygon], False, (28, 235, 115), 3, cv2.LINE_AA)
+    spacing = max(22, width / 40)
+    offset = now * spacing * 1.5 % spacing
+    for start, end in zip(polygon[:-1], polygon[1:]):
+        delta = end - start
+        length = np.linalg.norm(delta)
+        if not length:
+            continue
+        direction = delta / length
+        for distance in np.arange(offset, length, spacing):
+            tip = start + direction * distance
+            tail = tip - direction * min(spacing * .35, distance)
+            if distance > 2:
+                cv2.arrowedLine(image, tuple(np.rint(tail).astype(int)), tuple(np.rint(tip).astype(int)),
+                                (255, 255, 255), 3, cv2.LINE_AA, tipLength=.65)
+        offset = (offset - length) % spacing
+    for point in polygon:
+        cv2.circle(image, tuple(point), 5, (28, 235, 115), -1, cv2.LINE_AA)
+        cv2.circle(image, tuple(point), 5, (255, 255, 255), 1, cv2.LINE_AA)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 LOGGER = logging.getLogger("tricolorai")
@@ -178,6 +214,9 @@ class Demo(ctk.CTk):
         self.forbidden_zone_alerts = {}
         self.event_snapshots = {}
         self.event_snapshot_files = {}
+        self.clip_frames = deque(maxlen=160)
+        self.clip_pending = {}
+        self.clip_slot = -1
         self.report_event_history = []
         self.report_line_passages = []
         self.report_event_keys = set()
@@ -248,6 +287,7 @@ class Demo(ctk.CTk):
         )
         config = self.read_control_config()
         self.slowdowns = SlowdownMonitor()
+        self.video_layers = VideoLayers()
         self.slowdown_heatmap_opacity_by_source = config.slowdown_heatmap_opacity_by_source.copy()
         self.person_blur_by_source = config.person_blur_by_source.copy()
         self.zone_vehicle_threshold_var.set(str(config.max_vehicles))
@@ -418,7 +458,7 @@ class Demo(ctk.CTk):
             color=green,
             position=sv.Position.CENTER,
             trace_length=50,
-            thickness=3,
+            thickness=TRACE_THICKNESS,
             color_lookup=sv.ColorLookup.CLASS,
         )
         self.build_ui()
@@ -817,15 +857,23 @@ class Demo(ctk.CTk):
 
     def telegram_credentials(self) -> tuple[str, str]:
         """Lit les identifiants depuis le volume persistant, sans les afficher ni les journaliser."""
+        camera_id = os.environ.get("TRICOLOR_ANALYSIS_CAMERA_ID") or getattr(self, "telegram_camera_id", "")
+        directory = os.environ.get("TRICOLOR_CAMERA_TELEGRAM_DIR")
+        camera_config = (Path(directory) / (hashlib.sha256(camera_id.encode()).hexdigest() + ".json")
+                         if directory and camera_id else None)
         try:
+            if camera_config is not None and camera_config.is_file():
+                values = json.loads(camera_config.read_text(encoding="utf-8"))
+                return values["bot_token"], values["chat_id"]
             if self.telegram_config_path.is_file():
                 values = json.loads(self.telegram_config_path.read_text(encoding="utf-8"))
                 token = str(values.get("bot_token", "")).strip()
                 chat_id = str(values.get("chat_id", "")).strip()
                 if token and chat_id:
                     return token, chat_id
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, KeyError):
             LOGGER.warning("Configuration Telegram persistante illisible.")
+            return "", ""
         return (
             os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(),
             os.environ.get("TELEGRAM_CHAT_ID", "").strip(),
@@ -887,6 +935,8 @@ class Demo(ctk.CTk):
             self.set_telegram_status("Identifiants Telegram absents du volume persistant.")
             return []
         now = time.monotonic()
+        if now < getattr(self, "telegram_retry_after", 0):
+            return []
         return [
             alert for alert in active_events
             if (
@@ -925,9 +975,10 @@ class Demo(ctk.CTk):
                     self.telegram_alert_state.pop(event_key, None)
                 else:
                     self.telegram_alert_state[event_key] = previous_state
+                self.telegram_retry_after = time.monotonic() + 2
                 self.set_telegram_status("File Telegram occupée : l’alerte sera réessayée.")
                 LOGGER.warning("File Telegram pleine ; rappel reporté.")
-                continue
+                break
             if self.telegram_alerts_enabled.get():
                 self.set_telegram_status(f"Alerte envoi · {alert['zone']} · rappel dans {self.telegram_reminder_interval()} s si non dégagé.")
             else:
@@ -1013,10 +1064,12 @@ class Demo(ctk.CTk):
                     + (f"rappel dans {payload['reminder_interval']} s si non dégagé." if payload["automatic"] else "envoi manuel.")
                 )
             except Exception as exc:
-                LOGGER.warning("Échec d’envoi d’une alerte Telegram (%s).", type(exc).__name__)
-                self.set_telegram_status("Échec d’envoi Telegram · nouvelle tentative au prochain rappel.")
+                response = getattr(exc, "response", None)
+                status = response.status_code if response is not None else None
+                LOGGER.warning("Échec Telegram (%s, HTTP %s).", type(exc).__name__, status)
+                self.set_telegram_status(f"Échec alerte Telegram · {f'HTTP {status}' if status else type(exc).__name__}.")
             finally:
-                state = self.telegram_alert_state.get(payload["event_key"])
+                state = self.telegram_alert_state.get(payload.get("event_key"))
                 if state is not None:
                     state["pending"] = False
                 self.telegram_queue.task_done()
@@ -1381,6 +1434,7 @@ class Demo(ctk.CTk):
 
     def load_video(self, filename, zones_path=None):
         self.pause()
+        self.telegram_camera_id = ""
         if self.cap: self.cap.release()
         source_text = str(filename)
         source_kind = "camera" if source_text.startswith(CAMERA_PREFIX) else "url" if source_text.startswith(("http://", "https://", "rtsp://", "udp://")) else "file"
@@ -2006,8 +2060,12 @@ class Demo(ctk.CTk):
             messagebox.showerror("Zones", str(exc))
 
     def reset(self):
+        self.finish_alert_clips()
+        self.clip_frames.clear()
+        self.clip_slot = -1
         self.plate_ocr.clear()
         self.slowdowns.clear()
+        self.video_layers.clear()
         self.heat_map_annotator = sv.HeatMapAnnotator()
         self.report_line_passages.clear()
         self.parking_active.clear()
@@ -2047,7 +2105,7 @@ class Demo(ctk.CTk):
             color=sv.Color.from_hex(TRAFFIC_RED if self.annotation_red.get() else TRAFFIC_GREEN),
             position=sv.Position.CENTER,
             trace_length=50,
-            thickness=3,
+            thickness=TRACE_THICKNESS,
             color_lookup=sv.ColorLookup.CLASS,
         )
         for metrics in self.zone_metrics.values():
@@ -2292,7 +2350,7 @@ class Demo(ctk.CTk):
             color=green,
             position=sv.Position.CENTER,
             trace_length=50,
-            thickness=3,
+            thickness=TRACE_THICKNESS,
             color_lookup=sv.ColorLookup.CLASS,
         )
         if hasattr(self, "annotation_color_button"):
@@ -2313,12 +2371,40 @@ class Demo(ctk.CTk):
             pass
         return getattr(self, "_last_confidence", 0.15)
 
+    @staticmethod
+    def encode_alert_clip(path, frames):
+        temporary = path.with_suffix(".partial.mp4")
+        try:
+            subprocess.run(
+                ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "image2pipe",
+                 "-framerate", "8", "-vcodec", "mjpeg", "-i", "pipe:0", "-an",
+                 "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1",
+                 "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(temporary)],
+                input=b"".join(frames), check=True, timeout=60,
+            )
+            temporary.replace(path)
+            return True
+        except (OSError, subprocess.SubprocessError, cv2.error):
+            LOGGER.exception("Impossible de sauvegarder le clip d’alerte")
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def finish_alert_clips(self, slot=None):
+        for path, (start, end) in list(self.clip_pending.items()):
+            if slot is not None and slot < end:
+                continue
+            self.clip_pending.pop(path)
+            frames = [jpeg for sample, jpeg in self.clip_frames if start <= sample < end]
+            if frames:
+                threading.Thread(target=self.encode_alert_clip, args=(path, frames), daemon=True).start()
+
     def tick(self):
         self.tick_job = None
         if not self.running or self.cap is None: return
         tick_started = time.perf_counter()
         ok, image = self.cap.read()
         if not ok:
+            self.finish_alert_clips()
             self.pause()
             self.stop_recording()
             report = None
@@ -2375,7 +2461,9 @@ class Demo(ctk.CTk):
                 track_id: speed for track_id, speed in self.track_speeds.items()
                 if track_id in active_track_ids
             }
-            should_render = self.writer is not None or self.index % self.display_every == 0
+            clip_slot = int(stationary_now * 8)
+            sample_clip = clip_slot > self.clip_slot
+            should_render = sample_clip or self.writer is not None or self.index % self.display_every == 0
             for metrics in self.zone_metrics.values():
                 metrics.vehicle_count = 0
             for metrics in self.custom_zone_metrics.values():
@@ -2417,6 +2505,7 @@ class Demo(ctk.CTk):
                 if self.speed_transform is not None and len(calibration_points) == 4 else None
             )
             slow_points = []
+            layer_observations = []
             lane_samples = defaultdict(dict)
             lane_totals = Counter()
             lane_boxes = {}
@@ -2467,6 +2556,13 @@ class Demo(ctk.CTk):
                 crossed_in, crossed_out = counter.trigger(line_tracks)
                 expected_direction = self.count_line_directions.get(name, "in")
                 checks_direction = name in self.wrong_way_lines
+                if line_tracks.tracker_id is not None:
+                    for index in np.flatnonzero(crossed_in | crossed_out):
+                        category = (
+                            canonical_class_name(predictions.names[int(line_tracks.class_id[index])])
+                            if line_tracks.class_id is not None else ""
+                        )
+                        self.video_layers.cross(stationary_now, int(line_tracks.tracker_id[index]), name, category)
                 if not self.is_live_source():
                     for direction, mask in (("in", crossed_in), ("out", crossed_out)):
                         for detection_index in np.flatnonzero(mask):
@@ -2553,6 +2649,15 @@ class Demo(ctk.CTk):
                                         self.report_speed_max = max(self.report_speed_max, speed_kmh)
                                     else:
                                         self.track_speeds[tid] = (speed_value, "px/s")
+                        layer_lanes = tuple(
+                            [f"Voie {direction}" for direction in DIRECTIONS
+                             if zone_masks[direction]["in"][i] or zone_masks[direction]["out"][i]]
+                            + [name for name, mask in custom_masks.items() if mask[i]]
+                        )
+                        layer_observations.append(Observation(
+                            tid, raw_speed_class, (round(center[0]), round(float(y2))), speed_kmh,
+                            self.video_layers.stopped(tid, stationary_now, speed_kmh), layer_lanes,
+                        ))
                         if on_calibrated_road and not any(mask[i] for name, mask in custom_masks.items() if name in self.parking_zones):
                             lanes = [f"Voie {direction}" for direction in DIRECTIONS if zone_masks[direction]["in"][i]]
                             lanes.extend(name for name, mask in custom_masks.items() if name in self.named_zone_names and mask[i])
@@ -2740,6 +2845,7 @@ class Demo(ctk.CTk):
                             "timestamp": previous_alerts.get(key, {}).get("timestamp") or datetime.now().astimezone().isoformat(timespec="seconds"),
                             "location": self.camera_location_var.get().strip(),
                         }
+            self.video_layers.record(stationary_now, layer_observations)
             if heat_opacity and slowdown_contour is not None:
                 height, width = image.shape[:2]
                 self.slowdowns.accumulate(slow_points, width, height, slowdown_dt)
@@ -2775,7 +2881,9 @@ class Demo(ctk.CTk):
                     image.copy() if self.active_object_alerts()
                     or (self.selected_track_id is not None and self.crop_click_enabled.get()) else image
                 )
-                if slowdown_contour is not None and heat_opacity:
+                self.video_layers.draw(image, stationary_now, slowdown_contour)
+                draw_movement(self.video_layers, image, self.count_lines, stationary_now)
+                if slowdown_contour is not None and heat_opacity and self.video_layers.options["mode"] == "off":
                     self.slowdowns.overlay(image, heat_opacity)
                 icon_alerts = [
                     *((alert, "stop") for alert in self.stationary_alerts.values()),
@@ -3057,6 +3165,9 @@ class Demo(ctk.CTk):
                                 self.event_snapshot_files[event_key] = evidence_path.name
                                 alert["image_file"] = evidence_path.name
                                 alert["image_url"] = f"/api/evidence/{quote(evidence_path.name)}"
+                                clip_path = evidence_path.with_suffix(".mp4")
+                                self.clip_pending[clip_path] = (clip_slot - 80, clip_slot + 80)
+                                alert["video_url"] = f"/api/evidence/{quote(clip_path.name)}"
                         except OSError:
                             LOGGER.exception("Impossible de sauvegarder la preuve image de l’alerte")
                         if len(self.event_snapshots) > 120:
@@ -3083,6 +3194,21 @@ class Demo(ctk.CTk):
                 if telegram_due and telegram_source_frame is not None:
                     self.enqueue_telegram_alerts(image, telegram_source_frame, telegram_due)
                 image = self.add_object_crops(image, crop_source, tracked, class_names, current_events)
+                if sample_clip:
+                    height, width = image.shape[:2]
+                    scale = min(1.0, 1280 / max(width, height))
+                    size = (max(2, int(width * scale) // 2 * 2), max(2, int(height * scale) // 2 * 2))
+                    frame = cv2.resize(self.render_zones(image.copy()), size, interpolation=cv2.INTER_AREA)
+                    encoded, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 82])
+                    if encoded:
+                        if self.clip_frames:
+                            previous = self.clip_frames[-1][1]
+                            for missing in range(max(self.clip_slot + 1, clip_slot - 160), clip_slot):
+                                self.finish_alert_clips(missing)
+                                self.clip_frames.append((missing, previous))
+                        self.finish_alert_clips(clip_slot)
+                        self.clip_frames.append((clip_slot, jpeg.tobytes()))
+                        self.clip_slot = clip_slot
             for direction in DIRECTIONS:
                 values = waits[direction]
                 self.zone_metrics[direction].average_wait_seconds = sum(values) / len(values) if values else 0.0

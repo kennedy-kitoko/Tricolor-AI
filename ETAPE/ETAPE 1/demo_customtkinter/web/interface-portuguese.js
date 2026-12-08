@@ -1,5 +1,49 @@
 "use strict";
 window.trafficPortuguese = new Map(`
+Choisir deux lignes|Selecionar duas linhas
+Clique sur la ligne de départ.|Clique na linha de partida.
+Clique sur la ligne d’arrivée.|Clique na linha de chegada.
+Volume total|Volume total
+Volume par classe|Volume por classe
+Détail par classe|Detalhe por classe
+Aucun trajet sur cette période.|Nenhum trajeto neste período.
+Surveillance matérielle|Monitorização de hardware
+Hardware monitoring|Monitorização de hardware
+Couches d’analyse vidéo|Camadas de análise de vídeo
+Indicateur|Indicador
+Aucune couche|Sem camada
+Vitesse moyenne|Velocidade média
+Trajectoires cumulées|Trajetórias acumuladas
+Accélération entre lignes|Aceleração entre linhas
+Temps d’arrêt|Tempo de paragem
+Occupation|Ocupação
+Rendu|Visualização
+Grille|Grelha
+Carte de chaleur fluide|Mapa de calor suave
+Opacité|Opacidade
+Tous les véhicules|Todos os veículos
+Voie ou zone|Via ou zona
+Toutes|Todas
+Tous|Todos
+Mouvement entre lignes|Movimento entre linhas
+Période|Período
+Trajet|Trajeto
+Rouge à partir de (km/h)|Vermelho a partir de (km/h)
+Rouge à partir de (s)|Vermelho a partir de (s)
+Rouge à partir de (%)|Vermelho a partir de (%)
+Échelle ± (m/s²)|Escala ± (m/s²)
+Vitesse maximale pour considérer un arrêt (km/h)|Velocidade máxima para considerar paragem (km/h)
+Tracer le mouvement|Desenhar movimento
+Enregistrer le tracé|Guardar trajeto
+Tracé automatique|Trajeto automático
+Les points sont enregistrés au relâchement. Échap ferme le mode édition.|Os pontos são guardados ao largar. Esc fecha o modo de edição.
+Choose a movement|Escolher um trajeto
+Mean travel time|Tempo médio de percurso
+Mean time|Tempo médio
+Both crossings must be within the selected period.|Os dois cruzamentos devem ocorrer no período selecionado.
+Choose a movement between two lines.|Escolha um movimento entre duas linhas.
+Calibrez la chaussée à quatre points pour afficher cette couche.|Calibre a via com quatro pontos para mostrar esta camada.
+Vert · parcours suivis pendant la période.|Verde · trajetos seguidos durante o período.
 Flux en direct|Transmissão em direto
 Zones et lignes|Zonas e linhas
 Métriques|Métricas

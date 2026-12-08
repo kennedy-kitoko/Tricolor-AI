@@ -8,13 +8,13 @@
 *{box-sizing:border-box}body{margin:0;padding:clamp(16px,3vw,36px)}
 header,form,.actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
 header{justify-content:space-between;margin-bottom:24px}h1,h2,p{margin:0}
-form{align-items:end;background:#191f1b;padding:16px;border:1px solid var(--line);border-radius:10px}
+form{align-items:end;background:#191f1b;padding:16px;border:1px solid var(--line);border-radius:0}
 label{display:grid;gap:6px;min-width:min(220px,100%)}select,button,a{font:inherit;color:inherit}
-select,button,.actions a{background:#232e26;border:1px solid var(--line);border-radius:7px;padding:8px 12px;text-decoration:none}
+select,button,.actions a{background:#232e26;border:1px solid var(--line);border-radius:0;padding:8px 12px;text-decoration:none}
 button{cursor:pointer}button:disabled{opacity:.6;cursor:wait}.primary{color:#142007;background:var(--accent)}
 #message{min-height:26px;margin:10px 0;color:#ffcdbd}
 #feeds{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,410px),1fr));gap:16px}
-.feed{min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:#191f1b}
+.feed{min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:0;background:#191f1b}
 .feed header,.feed footer{padding:12px;margin:0}.feed h2{font-size:1rem;overflow-wrap:anywhere}
 .feed img[hidden]{display:none}.feed:target,.feed.selected{border-color:var(--accent)}.feed img{width:100%;aspect-ratio:16/9;display:block;object-fit:contain;background:#080b09}
 .feed small{color:#b1bfb3}.feed footer{display:grid;gap:10px}.feed a{font-size:.9rem}

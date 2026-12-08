@@ -9,5 +9,5 @@ RUN python -m pip install --no-cache-dir --upgrade \
     av==18.1.0
 
 WORKDIR /app
-COPY traffic_plate.py app.py web_app.py zones_videotraffic.json ./
+COPY traffic_video_layers.py traffic_plate.py app.py web_app.py zones_videotraffic.json ./
 CMD ["python", "app.py"]

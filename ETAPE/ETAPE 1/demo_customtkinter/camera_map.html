@@ -10,31 +10,32 @@
     *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
     header{height:68px;display:flex;align-items:center;justify-content:space-between;padding:0 22px;border-bottom:1px solid var(--line);background:#111815}
     .brand{font-size:18px;font-weight:750;letter-spacing:.08em}.brand span{color:var(--green)}.sub{color:var(--muted);font-size:12px;margin-top:2px}
-    .actions{display:flex;gap:9px}.button{border:1px solid var(--line);border-radius:8px;background:#1c2922;color:var(--text);padding:9px 13px;text-decoration:none;cursor:pointer;font:inherit}.button.primary{background:var(--green);color:#101510;border-color:var(--green);font-weight:700}
+    .actions{display:flex;gap:9px}.button{border:1px solid var(--line);border-radius:0;background:#1c2922;color:var(--text);padding:9px 13px;text-decoration:none;cursor:pointer;font:inherit}.button.primary{background:var(--green);color:#101510;border-color:var(--green);font-weight:700}
     main{height:calc(100vh - 68px);display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:12px;padding:12px}
-    #map{height:100%;min-height:400px;border:1px solid var(--line);border-radius:12px;background:#18211c;overflow:hidden}
-    aside{display:flex;flex-direction:column;gap:10px;min-height:0}.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:15px}.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;margin:0 0 12px;color:#cbd7ce}
-    #active{flex:1;overflow:auto}.camera-row{padding:10px;border:1px solid var(--line);border-radius:8px;margin:7px 0;cursor:pointer}.camera-row:hover{border-color:var(--green)}.online{color:var(--green)}.offline{color:#a2ada5}.kv{display:grid;grid-template-columns:1fr auto;gap:5px;margin:11px 0}.kv span:nth-child(odd){color:var(--muted)}.rule{height:1px;background:var(--line);margin:12px 0}
-    form{display:grid;gap:8px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}input{min-width:0;width:100%;border:1px solid var(--line);border-radius:7px;background:#0d1410;color:var(--text);padding:9px;font:inherit}input:focus{outline:1px solid var(--green)}small,.muted{color:var(--muted)}
-    .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#151d19;color:var(--text)}.leaflet-popup-content{margin:12px;min-width:min(250px,calc(100vw - 56px));max-width:calc(100vw - 56px);overflow-wrap:anywhere}.popup-title{font-weight:700;font-size:15px}.popup-meta{color:var(--muted);font-size:12px;margin:4px 0 8px}.popup-preview{width:100%;aspect-ratio:16/9;object-fit:cover;background:#080b09;border-radius:6px}.popup-buttons{display:flex;gap:7px;margin-top:9px}.popup-buttons a,.popup-buttons button{flex:1;min-width:0;text-align:center;padding:8px 6px;border-radius:7px;background:#26362d;color:var(--text);text-decoration:none;font-size:12px;font-weight:650;border:0;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px}.popup-buttons .configure-button{background:linear-gradient(135deg,#8dff00,#58d900);color:#102009;box-shadow:0 3px 12px #72f00042}.popup-buttons .delete-button{background:#421f22;color:#ffb3b5;border:1px solid #793439;flex:0 0 auto;padding:8px 10px}.camera-icon{width:17px;height:17px;flex:none}
+    #map{height:100%;min-height:400px;border:1px solid var(--line);border-radius:0;background:#18211c;overflow:hidden}
+    aside{display:flex;flex-direction:column;gap:10px;min-height:0}.card{background:var(--panel);border:1px solid var(--line);border-radius:0;padding:15px}.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;margin:0 0 12px;color:#cbd7ce}
+    #active{flex:1;overflow:auto}.camera-row{padding:10px;border:1px solid var(--line);border-radius:0;margin:7px 0;cursor:pointer}.camera-row:hover{border-color:var(--green)}.online{color:var(--green)}.offline{color:#a2ada5}.kv{display:grid;grid-template-columns:1fr auto;gap:5px;margin:11px 0}.kv span:nth-child(odd){color:var(--muted)}.rule{height:1px;background:var(--line);margin:12px 0}
+    form{display:grid;gap:8px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}input{min-width:0;width:100%;border:1px solid var(--line);border-radius:0;background:#0d1410;color:var(--text);padding:9px;font:inherit}input:focus{outline:1px solid var(--green)}small,.muted{color:var(--muted)}
+    .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#151d19;color:var(--text)}.leaflet-popup-content{margin:12px;min-width:min(250px,calc(100vw - 56px));max-width:calc(100vw - 56px);overflow-wrap:anywhere}.popup-title{font-weight:700;font-size:15px}.popup-meta{color:var(--muted);font-size:12px;margin:4px 0 8px}.popup-preview{width:100%;aspect-ratio:16/9;object-fit:cover;background:#080b09;border-radius:0}.popup-buttons{display:flex;gap:7px;margin-top:9px}.popup-buttons a,.popup-buttons button{flex:1;min-width:0;text-align:center;padding:8px 6px;border-radius:0;background:#26362d;color:var(--text);text-decoration:none;font-size:12px;font-weight:650;border:0;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px}.popup-buttons .configure-button{background:linear-gradient(135deg,#8dff00,#58d900);color:#102009;box-shadow:0 3px 12px #72f00042}.popup-buttons .delete-button{background:#421f22;color:#ffb3b5;border:1px solid #793439;flex:0 0 auto;padding:8px 10px}.camera-icon{width:17px;height:17px;flex:none}
     .camera-pin-wrap{background:none;border:0}.camera-pin{width:56px;height:70px;filter:drop-shadow(0 4px 5px #0008);transition:transform .15s,filter .15s}.camera-pin.active{filter:drop-shadow(0 0 8px #72f0aa) drop-shadow(0 4px 5px #0009)}.camera-pin.alert{filter:drop-shadow(0 0 10px #ff4248) drop-shadow(0 4px 5px #0009)}.camera-pin.congested{filter:drop-shadow(0 0 10px #ff4248) drop-shadow(0 4px 5px #0009)}.camera-pin.warning{filter:drop-shadow(0 0 9px #ffd43b) drop-shadow(0 4px 5px #0009)}.camera-pin.unknown{opacity:.72}.camera-pin:hover{transform:translateY(-3px)}
-    .map-tools{background:#151d19ed;border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--text);box-shadow:0 3px 14px #0008;min-width:205px}.map-tools label{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700}.map-tools output{color:var(--green);font-size:15px}.map-legend{display:flex;gap:9px;margin-top:8px;color:var(--muted);font-size:11px}.map-legend span{white-space:nowrap}.state-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px}.state-dot.green{background:#72f000}.state-dot.yellow{background:#ffd43b}.state-dot.red{background:#ff4248}.state-dot.gray{background:#88938b}.status-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:99px;background:#202a23;font-size:11px;font-weight:750}.status-pill.alert{color:#ff7277;background:#421f22}.status-pill.warning{color:#ffe176;background:#423819}.status-pill.normal{color:#a7ff62;background:#1b3513}.status-pill.unknown{color:#a2ada5}
-    #notice{font-size:12px;color:var(--muted);min-height:17px}.tag{display:inline-block;border-radius:99px;background:#26352c;padding:2px 8px;font-size:11px;color:#d7e3d9}
+    .map-tools{background:#151d19ed;border:1px solid var(--line);border-radius:0;padding:10px 12px;color:var(--text);box-shadow:0 3px 14px #0008;min-width:205px}.map-tools label{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700}.map-tools output{color:var(--green);font-size:15px}.map-legend{display:flex;gap:9px;margin-top:8px;color:var(--muted);font-size:11px}.map-legend span{white-space:nowrap}.state-dot{display:inline-block;width:8px;height:8px;border-radius:0;margin-right:4px}.state-dot.green{background:#72f000}.state-dot.yellow{background:#ffd43b}.state-dot.red{background:#ff4248}.state-dot.gray{background:#88938b}.status-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:0;background:#202a23;font-size:11px;font-weight:750}.status-pill.alert{color:#ff7277;background:#421f22}.status-pill.warning{color:#ffe176;background:#423819}.status-pill.normal{color:#a7ff62;background:#1b3513}.status-pill.unknown{color:#a2ada5}
+    #notice{font-size:12px;color:var(--muted);min-height:17px}.tag{display:inline-block;border-radius:0;background:#26352c;padding:2px 8px;font-size:11px;color:#d7e3d9}
     @media(max-width:850px){main{height:auto;min-height:calc(100vh - 68px);grid-template-columns:1fr}#map{height:58vh;min-height:360px}aside{min-height:430px}header{padding:0 12px}.actions .button{padding:7px 9px;font-size:12px}}
   .camera-pin-alerts{position:absolute;left:48px;top:-5px;display:grid;grid-template-columns:repeat(2,max-content);gap:3px;pointer-events:none}
-.camera-pin-alerts span{position:relative;display:grid;place-items:center;background:#18211d;border:1px solid #ff8388;border-radius:5px;width:32px;height:32px}
-.camera-pin-alerts b{position:absolute;right:-7px;bottom:-4px;background:#982b34;color:#fff;border-radius:8px;padding:0 3px;font-size:9px}
-.map-overview{width:152px;height:108px;border:2px solid #d8e2e0;border-radius:6px;box-shadow:0 2px 8px #0007;background:#dce4e0}
+.camera-pin-alerts span{position:relative;display:grid;place-items:center;background:#18211d;border:1px solid #ff8388;border-radius:0;width:32px;height:32px}
+.camera-pin-alerts b{position:absolute;right:-7px;bottom:-4px;background:#982b34;color:#fff;border-radius:0;padding:0 3px;font-size:9px}
+.map-overview{width:152px;height:108px;border:2px solid #d8e2e0;border-radius:0;box-shadow:0 2px 8px #0007;background:#dce4e0}
 @media(max-width:550px){.map-overview{width:105px;height:75px}.map-legend{flex-wrap:wrap}}
 .map-preview-layout{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:8px;align-items:start;width:100%;min-width:0;margin-top:8px}
 .map-preview-layout .popup-preview{display:block;width:100%;min-width:0;max-width:100%;margin:0;object-fit:contain}
 .map-incident-list{min-width:0;display:grid;gap:6px;max-height:215px;overflow:auto}
-.map-incident{background:#222924;border:1px solid #553739;border-radius:5px;padding:5px;min-width:0}
+.map-incident{background:#222924;border:1px solid #553739;border-radius:0;padding:5px;min-width:0}
 .map-incident div{display:flex;align-items:center;gap:4px}
 .map-incident small{display:block;color:var(--muted)}
-.map-incident-image{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;margin:4px 0;border-radius:3px}
+.map-incident-image{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;margin:4px 0;border-radius:0}
 @media(max-width:560px){.map-preview-layout{grid-template-columns:minmax(0,1fr)}}
-</style>
+.leaflet-bar,.leaflet-bar a:first-child,.leaflet-bar a:last-child,.leaflet-control-layers{border-radius:0}
+  </style>
 </head>
 <body>
   <header>
@@ -62,6 +63,26 @@
           </select>
           <label for="camera-threshold">Véhicules max. sur l’image entière</label>
           <input id="camera-threshold" name="camera_vehicle_threshold" type="number" min="1" max="10000" step="1" placeholder="Seuil propre à la caméra">
+          <details id="camera-telegram" hidden>
+            <summary>Alertes Telegram de cette caméra</summary>
+            <label for="camera-telegram-mode">Destination Telegram</label>
+            <select id="camera-telegram-mode" name="telegram_mode">
+              <option value="keep">Conserver la configuration</option>
+              <option value="reuse">Réutiliser une destination existante</option>
+              <option value="custom">Utiliser un bot et un chat pour cette caméra</option>
+              <option value="default">Utiliser la configuration générale</option>
+            </select>
+            <div id="camera-telegram-existing" hidden>
+              <label for="camera-telegram-source">Caméra dont le bot et le chat seront réutilisés</label>
+              <select id="camera-telegram-source" name="telegram_source_camera"></select>
+            </div>
+            <div id="camera-telegram-fields" hidden>
+              <label for="camera-telegram-token">Jeton du bot</label>
+              <input id="camera-telegram-token" name="telegram_token" type="password" maxlength="125" autocomplete="new-password">
+              <label for="camera-telegram-chat">Identifiant du chat destinataire</label>
+              <input id="camera-telegram-chat" name="telegram_chat_id" maxlength="33" autocomplete="off">
+            </div>
+          </details>
           <div class="form-grid"><input name="latitude" type="number" step="any" min="-90" max="90" required placeholder="Latitude"><input name="longitude" type="number" step="any" min="-180" max="180" required placeholder="Longitude"></div>
           <div class="actions"><button class="button primary" id="form-submit" type="submit">Enregistrer le point</button><button class="button" id="cancel-camera-edit" type="button">Annuler</button></div>
           <small>Les points sont enregistrés localement dans le conteneur. Une seule caméra traite actuellement un flux à la fois.</small>
@@ -236,11 +257,37 @@
       const detail=document.getElementById('active-detail');detail.innerHTML=active?`<div class="rule"></div><div class="online"><b>${active.active?'● TRAITEMENT EN COURS':'● SOURCE CHARGÉE'}</b></div><div class="kv"><span>Source</span><b>${esc(active.camera)}</b><span>Véhicules caméra</span><b>${active.vehicles??0} / ${vehicleThreshold}</b><span>Objets, personnes incluses</span><b>${active.objects??active.vehicles??0}</b><span>Classes</span><b>${counts(active.classes)}</b><span>Arrêts confirmés</span><b>${active.stops??0}</b><span>Zones interdites</span><b>${active.forbidden_alerts??0}</b><span>Sens inverses</span><b>${active.wrong_way_alerts??0}</b></div><small>La chaleur compare le nombre de véhicules dans l’image entière au seuil de la caméra active. Les pictogrammes indiquent les alertes et les saturations de zone.</small>`:'<p class="muted">Lancez une source pour afficher son flux et ses métriques ici.</p>';
     }
     async function refresh(){try{const response=await fetch('/api/cameras',{cache:'no-store'});render(await response.json());if(!document.getElementById('notice').textContent)document.getElementById('notice').textContent='Carte connectée.'}catch(e){document.getElementById('notice').textContent='Le service local de caméras est inaccessible.'}}
-    function openCameraForm(camera=null){const form=document.getElementById('form-card');const editor=document.getElementById('camera-form');editor.reset();editor.elements.id.value=camera?.id||'';editor.elements.name.value=camera?.name||'';editor.elements.place.value=camera?.place||'';editor.elements.camera_vehicle_threshold.value=camera?.camera_vehicle_threshold??'';editor.elements.source.value=camera?.source||'';document.getElementById('source-type').value=sourceType(editor.elements.source.value);updateSourceFields();filterCameraProfiles(camera?.profile||'');document.getElementById('source-options').value=[...document.getElementById('source-options').options].some(option=>option.value===camera?.source)?camera?.source||'':'';editor.elements.latitude.value=camera?.latitude??'';editor.elements.longitude.value=camera?.longitude??'';document.getElementById('form-title').textContent=camera?'Modifier la caméra':'Enregistrer un point caméra';document.getElementById('form-submit').textContent=camera?'Enregistrer les modifications':'Enregistrer le point';form.hidden=false;form.scrollIntoView({behavior:'smooth',block:'nearest'});if(!camera)editor.elements.name.focus()}
+    function openCameraForm(camera=null){const form=document.getElementById('form-card');const editor=document.getElementById('camera-form');editor.reset();editor.elements.id.value=camera?.id||'';loadTelegramDestinations(camera?.id);updateCameraTelegramFields();editor.elements.name.value=camera?.name||'';editor.elements.place.value=camera?.place||'';editor.elements.camera_vehicle_threshold.value=camera?.camera_vehicle_threshold??'';editor.elements.source.value=camera?.source||'';document.getElementById('source-type').value=sourceType(editor.elements.source.value);updateSourceFields();filterCameraProfiles(camera?.profile||'');document.getElementById('source-options').value=[...document.getElementById('source-options').options].some(option=>option.value===camera?.source)?camera?.source||'':'';editor.elements.latitude.value=camera?.latitude??'';editor.elements.longitude.value=camera?.longitude??'';document.getElementById('form-title').textContent=camera?'Modifier la caméra':'Enregistrer un point caméra';document.getElementById('form-submit').textContent=camera?'Enregistrer les modifications':'Enregistrer le point';form.hidden=false;form.scrollIntoView({behavior:'smooth',block:'nearest'});if(!camera)editor.elements.name.focus()}
     document.getElementById('new-camera').onclick=()=>openCameraForm();
+    const telegramMode = document.getElementById('camera-telegram-mode');
+    document.getElementById('camera-telegram').hidden = !['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+    const telegramSource = document.getElementById('camera-telegram-source');
+    function loadTelegramDestinations(cameraId){
+      telegramSource.replaceChildren(new Option('Choisir une destination', ''));
+      for (const camera of cameraRegistry.values()){
+        if (camera.telegram_configured && String(camera.id) !== String(cameraId)){
+          telegramSource.add(new Option(camera.name, camera.id));
+        }
+      }
+      telegramMode.querySelector('[value="reuse"]').disabled = telegramSource.options.length === 1;
+    }
+    function updateCameraTelegramFields(){
+      const reuse = telegramMode.value === 'reuse';
+      document.getElementById('camera-telegram-existing').hidden = !reuse;
+      telegramSource.disabled = !reuse;
+      telegramSource.required = reuse;
+      const custom = telegramMode.value === 'custom';
+      const fields = document.getElementById('camera-telegram-fields');
+      fields.hidden = !custom;
+      for (const input of fields.querySelectorAll('input')) {
+        input.required = custom;
+        if (!custom) input.value = '';
+      }
+    }
+    telegramMode.addEventListener('change', updateCameraTelegramFields);
     document.getElementById('cancel-camera-edit').onclick=()=>{document.getElementById('form-card').hidden=true;document.getElementById('camera-form').reset()};
     map.on('click',event=>{openCameraForm();const editor=document.getElementById('camera-form');editor.elements.latitude.value=event.latlng.lat.toFixed(6);editor.elements.longitude.value=event.latlng.lng.toFixed(6);editor.elements.name.focus();document.getElementById('notice').textContent='Coordonnées du point sélectionné sur la carte.'});
-    document.getElementById('camera-form').onsubmit=async event=>{event.preventDefault();const editor=event.currentTarget;const form=new FormData(editor);const payload=Object.fromEntries(form.entries());payload.latitude=Number(payload.latitude);payload.longitude=Number(payload.longitude);const editing=Boolean(payload.id);if(document.getElementById("source-type").value==="rtsp"){try{const url=new URL(payload.source.trim());if(url.protocol!=="rtsp:"||!url.hostname)throw Error();payload.source=payload.source.trim()}catch{document.getElementById("notice").textContent="Saisissez une adresse RTSP valide.";return}}try{const response=await fetch('/api/cameras',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const result=await response.json();if(!response.ok)throw new Error(result.detail||result.error||'Enregistrement impossible');editor.reset();document.getElementById('form-card').hidden=true;document.getElementById('notice').textContent=editing?'Emplacement de la caméra mis à jour.':'Caméra enregistrée.';await refresh();map.setView([payload.latitude,payload.longitude],16,{animate:true})}catch(error){document.getElementById('notice').textContent=error.message}};
+    document.getElementById('camera-form').onsubmit=async event=>{event.preventDefault();const editor=event.currentTarget;const form=new FormData(editor);const payload=Object.fromEntries(form.entries());if(payload.telegram_mode!=='custom'){delete payload.telegram_token;delete payload.telegram_chat_id}payload.latitude=Number(payload.latitude);payload.longitude=Number(payload.longitude);const editing=Boolean(payload.id);if(document.getElementById("source-type").value==="rtsp"){try{const url=new URL(payload.source.trim());if(url.protocol!=="rtsp:"||!url.hostname)throw Error();payload.source=payload.source.trim()}catch{document.getElementById("notice").textContent="Saisissez une adresse RTSP valide.";return}}try{const response=await fetch('/api/cameras',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const result=await response.json();if(!response.ok)throw new Error(result.detail||result.error||'Enregistrement impossible');editor.reset();document.getElementById('form-card').hidden=true;document.getElementById('notice').textContent=editing?'Emplacement de la caméra mis à jour.':'Caméra enregistrée.';await refresh();map.setView([payload.latitude,payload.longitude],16,{animate:true})}catch(error){document.getElementById('notice').textContent=error.message}};
     document.addEventListener('click',async event=>{const edit=event.target.closest('[data-edit-camera]');if(edit){const camera=cameraRegistry.get(edit.dataset.editCamera);if(camera)openCameraForm(camera);return}const button=event.target.closest('[data-delete-camera]');if(!button)return;const id=button.dataset.deleteCamera;if(!window.trafficLanguage.confirm('Supprimer cette caméra enregistrée de la carte ?'))return;try{const response=await fetch('/api/cameras?id='+encodeURIComponent(id),{method:'DELETE'});const result=await response.json();if(!response.ok)throw new Error(result.error||'Suppression impossible');const marker=markers.get(id);if(marker)map.removeLayer(marker);markers.delete(id);document.getElementById('notice').textContent='Caméra supprimée de la carte.';await refresh()}catch(error){document.getElementById('notice').textContent=error.message}});
     const editCamera=new URLSearchParams(location.search).get('edit');
     loadSourceOptions();

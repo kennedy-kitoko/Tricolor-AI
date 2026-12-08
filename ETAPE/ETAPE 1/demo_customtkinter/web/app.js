@@ -5,12 +5,12 @@
     ? "/api/analyses/" + encodeURIComponent(analysisId) + path.slice(4) : path;
   const classes = [["car","Voiture"],["truck","Camion"],["motorcycle","Moto"],["person","Personne"],["bus","Bus"]];
   const state = { live:null, profile:null, assets:null, selected:null, draft:[], cursor:null, drawing:false, calibration:false, calibrationPoints:[], socket:null, lastFrameKey:"", lastLiveSource:"", saving:false, telegramAlertsDraft:null, cameraStopAlertsDraft:null };
-  const navNames = {live:"Flux en direct",zones:"Zones et lignes",metrics:"Métriques",alerts:"Alertes",map:"Carte des caméras",intersection:"Carrefour illustratif",settings:"Réglages",recordings:"Enregistrements",library:"Bibliothèque"};
+  const navNames = {monitoring:"Surveillance matérielle",live:"Flux en direct",zones:"Zones et lignes",metrics:"Métriques",alerts:"Alertes",map:"Carte des caméras",intersection:"Carrefour illustratif",settings:"Réglages",recordings:"Enregistrements",library:"Bibliothèque"};
   const translations = {
     "Classes à compter sur cette ligne":"Classes to count on this line","Appliquer les réglages à la ligne":"Apply line settings","Sélectionnez une ligne dans les éléments enregistrés.":"Select a line from the saved items.","Réglages de la ligne enregistrés.":"Line settings saved.","SUPERVISION URBAINE":"URBAN TRAFFIC CONTROL","TRICOLOR AI":"TRICOLOR AI","CENTRE DE TRAFIC":"TRAFFIC CONTROL CENTER","SOURCE D’ANALYSE":"ANALYSIS SOURCE","Modèle d’inférence":"Inference model","Vidéo ou caméra":"Video or camera","Profil de zones":"Zone profile","Importer un modèle":"Import model","Importer une vidéo":"Import video","Importer JSON":"Import JSON","Actualiser":"Refresh","NAVIGATION":"NAVIGATION","Flux en direct":"Live feed","Zones et lignes":"Zones and lines","Métriques":"Metrics","Alertes":"Alerts","Carte des caméras":"Camera map","Carrefour illustratif":"Intersection demo","Carrefour · démonstration des phases":"Intersection · phase demo","Illustration autonome des mouvements et des temps de feu, sans commande d’un carrefour réel.":"Standalone movement and signal-time illustration; not connected to real traffic lights.","Est–ouest · tout droit":"East–west · straight ahead","Nord–sud · tout droit":"North–south · straight ahead","Est–ouest · tourne-à-gauche":"East–west · left turn","Nord–sud · tourne-à-gauche":"North–south · left turn","Vert : mouvement servi":"Green: movement served","Jaune : transition":"Yellow: transition","Rouge : arrêt":"Red: stop","Transition jaune":"Yellow transition","Tout rouge · sécurité":"All red · clearance","Schéma pédagogique uniquement : il ne mesure pas le trafic réel et ne pilote aucun feu.":"Illustration only: it does not measure real traffic or control traffic lights.","Réglez le vert de chaque mouvement, puis les intervalles jaune et tout rouge.":"Set the green time for each movement, then the yellow and all-red intervals.","Durées du cycle illustratif":"Illustrative cycle timings","Enregistrer les durées":"Save timings","Enregistrement supprimé.":"Recording deleted.","Supprimer":"Delete","Carrefour · démonstration des phases":"Intersection · phase demo","Cycle de démonstration":"Demo cycle","Durées du cycle illustratif":"Illustrative cycle timings","Enregistrer les durées":"Save timings","Jaune vif":"Bright yellow","Taille générale de l’interface":"Interface size","Réglages":"Settings","Enregistrements":"Recordings","Inférence locale · CUDA / TensorRT":"Local inference · CUDA / TensorRT","Connexion…":"Connecting…","Python · local":"Python · local","Charger la source":"Load source","Démarrer l’inférence":"Start inference","Pause":"Pause","Réinitialiser":"Reset","Enregistrer vidéo":"Record video","Arrêter l’enregistrement":"Stop recording","Aucune source chargée":"No source loaded","Flux traité":"Processed feed","Annotations, suivi et événements en direct":"Live detections, tracking and events","LOCAL":"LOCAL","Chargez une vidéo ou une caméra":"Load a video or camera","Le flux annoté apparaîtra ici":"The annotated feed will appear here","En attente d’une source":"Waiting for a source","Vue d’ensemble":"Overview","État du flux actif":"Active feed status","Objets suivis":"Tracked objects","Arrêts confirmés":"Confirmed stops","Zones interdites":"Restricted zones","Sens inverses":"Wrong-way events","Classes détectées":"Detected classes","Aucune donnée":"No data","Alertes actives":"Active alerts","Aucune alerte active.":"No active alerts.","Affichage":"Display","Contrôles rapides du flux":"Quick feed controls","Confiance":"Confidence","Style":"Style","Annotations : vert vif":"Annotations: bright green","Labels":"Labels","Trajectoires":"Trajectories","Vitesse km/h":"Speed km/h","Éditeur de zones et de lignes":"Zone and line editor","Dessinez sur l’image. Sélectionnez une fonction de zone, modifiez ses seuils puis validez le profil.":"Draw on the image. Choose zone functions, adjust thresholds, then save the profile.","Plan de la caméra":"Camera view","Cliquez pour ajouter des sommets · glissez un sommet pour le déplacer":"Click to add points · drag a point to move it","Image source":"Source image","Chargez une source avant de dessiner":"Load a source before drawing","Démarrer le dessin":"Start drawing","Terminer le tracé":"Finish drawing","Sauvegarder le profil":"Save profile","Sauvegarder la map de cette image":"Save this image map","Dessinez directement sur l’image. Une ligne se confirme au deuxième clic ; une zone se termine avec le bouton Terminer. Le profil map est associé à la vidéo.":"Draw directly on the image. A line completes on the second click; click Finish for a zone. The map profile is linked to this video.","ENTRÉE N · IN":"NORTH ENTRY · IN","ENTRÉE S · IN":"SOUTH ENTRY · IN","OUEST · IN":"WEST · IN","EST · IN":"EAST · IN","SORTIE N · OUT":"NORTH EXIT · OUT","SORTIE S · OUT":"SOUTH EXIT · OUT","OUT":"OUT","Charger le profil":"Load profile","Nouveau tracé":"New drawing","Type de tracé":"Drawing type","Zone personnalisée":"Custom zone","Ligne de comptage":"Count line","Voie d’intersection (entrée/sortie)":"Intersection approach (in/out)","Nom de la zone":"Zone name","Zone nommée · arrêts et occupation":"Named zone · stops and occupancy","Zone interdite · alertes Telegram":"Restricted zone · Telegram alerts","Classes suivies dans la zone nommée":"Classes tracked in named zone","Classes interdites (les autres sont autorisées)":"Restricted classes (all others are allowed)","Seuil véhicules max":"Maximum vehicles","Arrêt ZN (secondes)":"Named zone stop threshold (seconds)","Présence ZT avant alerte (secondes)":"Restricted zone alert delay (seconds)","Nom de la ligne":"Line name","Sens normal de comptage":"Normal counting direction","IN · sens normal":"IN · normal direction","OUT · sens normal":"OUT · normal direction","Signaler les passages en sens inverse":"Alert on wrong-way traffic","Voie":"Approach","Type":"Type","Entrée":"Entry","Sortie":"Exit","Appliquer les réglages de zone":"Apply zone settings","Redessiner sélection":"Redraw selection","Éléments enregistrés":"Saved elements","Supprimer sélection":"Delete selection","Nouveau profil":"New profile","Métriques de circulation":"Traffic metrics","Comptages IN/OUT, occupation, attentes, traversées et performance de l’inférence.":"IN/OUT counts, occupancy, delays, crossings and inference performance.","Passages par ligne et classe":"Line crossings by class","Occupation des zones":"Zone occupancy","Flux de traversée":"Movement flow","Aucune donnée disponible":"No data available","Véhicule immobilisé":"Stopped vehicle","Présence interdite":"Restricted-zone presence","Sens inverse":"Wrong-way traffic","Aucun événement actif.":"No active events.","Envoyer une alerte Telegram maintenant":"Send Telegram alert now","En attente":"Pending","Carte des caméras":"Camera map","État du trafic, heatmap spatiale, localisation et métriques par caméra.":"Traffic state, spatial heatmap, camera locations and per-camera metrics.","Réglages et règles":"Settings and rules","Paramètres d’inférence, signalisation adaptative, vitesse et Telegram.":"Inference settings, adaptive signals, speed and Telegram.","Détection et affichage":"Detection and display","Couleur de l’interface":"Interface accent color","Vert vif":"Bright green","Rouge vif":"Bright red","Violet vif":"Bright violet","Seuil de confiance":"Confidence threshold","Classes à détecter":"Classes to detect","Style d’annotation":"Annotation style","Actuelle":"Default","Boîtes":"Boxes","Boîtes arrondies":"Rounded boxes","Points":"Dots","Triangles":"Triangles","Carte de chaleur":"Heatmap","Afficher le nom de la classe":"Show class label","Afficher les trajectoires":"Show trajectories","Afficher la vitesse (véhicules uniquement)":"Show speed (vehicles only)","Crop au clic":"Click to crop","Calibrer la vitesse · 4 clics sur l’image":"Calibrate speed · 4 image clicks","Seuils de congestion et feux":"Congestion and signal thresholds","Véhicules max / caméra":"Maximum vehicles / camera","Véhicules max / voie":"Maximum vehicles / approach","Attente maximale (s)":"Maximum wait (s)","Vert minimal (s)":"Minimum green (s)","Vert maximal (s)":"Maximum green (s)","Transition jaune (s)":"Yellow transition (s)","Tout rouge (s)":"All-red interval (s)","Délai d’arrêt caméra (s)":"Camera stop delay (s)","Carte : vert sous 80 %, jaune près du seuil, rouge au dépassement ou sur alerte.":"Map: green below 80%, yellow near threshold, red when exceeded or on alert.","Localisation et alertes Telegram":"Location and Telegram alerts","Nom / lieu de la caméra":"Camera name / location","Latitude":"Latitude","Longitude":"Longitude","Rappel automatique (s)":"Automatic reminder (s)","Alertes Telegram automatiques activées":"Automatic Telegram alerts enabled","Enregistrer les réglages":"Save settings","Lire":"Play","Télécharger":"Download","Vidéos disponibles":"Available videos","Lire un clip traité dans l’interface et le télécharger sur votre PC.":"Play a processed clip here or download it to your computer.","Actualiser la liste":"Refresh list","Aucun enregistrement disponible.":"No recordings available.","Aucun modèle":"No model","Aucune source":"No source","Sans zones":"No zones","voiture":"car","camion":"truck","moto":"motorcycle","personne":"person","bus":"bus","aucun":"none","Activée":"Enabled","Non":"No","Aucun élément":"No item","Ligne":"Line","Zone":"Zone","Nommer":"Name","Enregistrer vidéo":"Record video"
   };
   Object.assign(translations,{"Sens normal":"Normal direction","Total IN":"IN total","IN par classe":"IN by class","Total OUT":"OUT total","OUT par classe":"OUT by class","Alerte sens inverse":"Wrong-way alert","Présents / seuil":"Present / threshold","Occupation":"Occupancy","Délai max":"Maximum dwell","Fonctions":"Functions","Objets présents":"Objects present","FPS inférence":"Inference FPS","Traversées cumulées":"Total crossings","Temps moyen":"Average time","Aucune donnée disponible":"No data available","Aucun événement actif.":"No active events.","Profil vide créé. Dessinez puis sauvegardez.":"Empty profile created. Draw elements and save.","Aucun profil actif.":"No active profile.","Sélectionnez un profil JSON.":"Select a JSON profile.","Profil sauvegardé :":"Profile saved:","Aucun enregistrement disponible.":"No recordings available.","Aucune détection pour le moment":"No detections yet","Lecture vidéo indisponible.":"Video playback unavailable.","Aucune source":"No source","Traitement sans zones activé.":"Processing without zones enabled.","Média chargé avec":"Media loaded with","Impossible d’ouvrir":"Could not open","Camion":"Truck","Voiture":"Car","Moto":"Motorcycle","Personne":"Person","Bus":"Bus","Ligne ·":"Line ·","Voie ":"Approach ","Zone nommée + interdite":"Named + restricted zone","Zone interdite":"Restricted zone","Zone nommée":"Named zone","Zone personnalisée":"Custom zone","Intersection":"Intersection","Fonctions et seuils de la zone enregistrés.":"Zone functions and thresholds saved.","Cliquez directement sur un objet détecté.":"Click directly on a detected object.","Aucun objet suivi dans l’image actuelle.":"No tracked object in the current frame.","Activez d’abord « Crop au clic » dans les réglages.":"Enable click-to-crop in Settings first.","Telegram · prêt":"Telegram · ready","TRAITEMENT EN COURS":"PROCESSING","SOURCE CHARGÉE":"SOURCE LOADED","MOTEUR PRÊT":"ENGINE READY","API indisponible":"API unavailable","analyse active":"analysis active","en attente":"waiting","IN par classe":"IN by class","OUT par classe":"OUT by class","Arrêt confirmé":"Confirmed stop","Véhicule immobile":"Stopped vehicle","Classes ZN · suivies":"Named zone classes · tracked","Classes ZT · interdites":"Restricted zone classes","Délai d’arrêt caméra (s)":"Camera stop delay (s)"});
-  const navEnglish = {live:"Live feed",zones:"Zones and lines",metrics:"Metrics",alerts:"Alerts",map:"Camera map",intersection:"Intersection demo",settings:"Settings",recordings:"Processed recordings",library:"File library"};
+  const navEnglish = {monitoring:"Hardware monitoring",live:"Live feed",zones:"Zones and lines",metrics:"Metrics",alerts:"Alerts",map:"Camera map",intersection:"Intersection demo",settings:"Settings",recordings:"Processed recordings",library:"File library"};
   Object.assign(translations,{"Bibliothèque":"Library","Bibliothèque des fichiers":"File library","Vidéos importées":"Uploaded videos","Profils de zones":"Zone profiles","Modèles d’inférence":"Inference models","Renommer":"Rename","Gérer les vidéos importées, les profils de zones et les modèles disponibles pour l’analyse.":"Manage uploaded videos, zone profiles and models available for analysis.","Attente maximale dans cette zone (s)":"Maximum wait in this zone (s)","Attente maximale sur toute l’image (s)":"Maximum wait across the whole image (s)","Attente maximale pour la régulation (s)":"Maximum wait for signal control (s)","Détecter les arrêts sur toute l’image":"Detect stops across the whole image","Ce réglage concerne les arrêts hors zone nommée. Les seuils propres aux zones restent configurés dans l’éditeur.":"This setting applies to stops outside named zones. Each zone keeps its own threshold in the editor.","Annuler le dernier point":"Undo last point","Confirmer la zone par double-clic, ou utiliser Terminer le tracé.":"Double-click to finish the zone, or use Finish drawing.","Charger":"Load"});
   Object.assign(translations,{"Rapports des traitements vidéo":"Video processing reports","Chaque vidéo terminée produit un rapport JSON exploitable et une synthèse Markdown lisible.":"Each completed video produces a structured JSON report and a readable Markdown summary.","Aucun rapport. Un rapport est créé quand l’analyse d’une vidéo atteint sa fin.":"No reports yet. A report is created when video analysis finishes.","Ouvrir l’image complète":"Open full image","Date indisponible":"Date unavailable"});
   const tr=(f,e)=>window.trafficLanguage.language()==="pt"?window.trafficLanguage.translate(f):window.trafficLanguage.language()==="en"?e:f;
@@ -63,7 +63,7 @@
       supervisionTabs[next].focus();
     });
   });
-  function showView(name){document.querySelectorAll(".view").forEach(node=>node.classList.toggle("active",node.id===`view-${name}`));document.querySelectorAll(".nav-item").forEach(node=>node.classList.toggle("active",node.dataset.view===name));$("view-title").textContent=localStorage.getItem("tricolor-language")==="en"?navEnglish[name]:(navNames[name]||name);history.replaceState(null,"",`#${name}`);if(name==="zones")loadEditor();if(name==="recordings"){loadRecordings();loadReports()}if(name==="library")loadAssets();if(name==="map")setTimeout(()=>document.querySelector("#view-map iframe").contentWindow?.dispatchEvent(new Event("resize")),150)}
+  function showView(name){document.querySelectorAll(".view").forEach(node=>node.classList.toggle("active",node.id===`view-${name}`));document.querySelectorAll(".nav-item").forEach(node=>node.classList.toggle("active",node.dataset.view===name));$("view-title").textContent=localStorage.getItem("tricolor-language")==="en"?navEnglish[name]:(navNames[name]||name);history.replaceState(null,"",`#${name}`);window.dispatchEvent(new Event("traffic-view-change"));if(name==="zones")loadEditor();if(name==="recordings"){loadRecordings();loadReports()}if(name==="library")loadAssets();if(name==="map")setTimeout(()=>document.querySelector("#view-map iframe").contentWindow?.dispatchEvent(new Event("resize")),150)}
   document.querySelectorAll(".nav-item[data-view]").forEach(button=>button.onclick=()=>showView(button.dataset.view));
   window.addEventListener("hashchange",()=>{const name=location.hash.slice(1);if(navNames[name])showView(name)});
 
@@ -198,10 +198,14 @@
       return `<article class="event"><b><img src="/web/icons/${event.kind}.png" width="22" height="22" alt=""> ${label}</b>
         <small>${esc(event.zone)} · ${Number(event.present)} / ${Number(event.capacity)} véhicules</small>
         ${url ? `<a class="event-image-link" href="${url}" target="_blank" rel="noopener"><img class="event-image" src="${url}" alt="${label}" loading="lazy"><span>Ouvrir la capture</span></a>` : ""}
+        ${alertVideoLink(event)}
       </article>`;
     }).join("") || '<p class="muted">Aucun seuil de capacité atteint.</p>';
   }
-  function eventCards(items,label,icon){return items?.length?items.map(item=>{const when=item.timestamp?new Date(item.timestamp).toLocaleString(window.trafficLanguage.locale(),{dateStyle:"full",timeStyle:"medium"}):"Date indisponible";return `<div class="event"><b><img class="event-type-icon" src="/web/icons/${icon}.png?v=zone-icon-swap-1" alt="" width="22" height="22"> ${esc(translated(label))} · ${esc(displayClass(item.class||""))}</b><small>${esc(item.zone||item.line||"")} · ${Number(item.seconds||0).toFixed(1)} s${item.type==="APPROCHE ZONE INTERDITE"&&Number.isFinite(item.distance_m)?` · ≈ ${item.distance_m} m`:""} · suivi #${esc(item.track_id??"—")}</small><small>${esc(when)}${item.location?` · ${esc(item.location)}`:""}</small>${item.image_url?`<a class="event-image-link" href="${esc(analysisApi(item.image_url))}" target="_blank" rel="noopener"><img class="event-image" src="${esc(analysisApi(item.image_url))}" alt="Frame annotée de l’événement" loading="lazy"><span>Ouvrir l’image complète</span></a>`:""}</div>`}).join(""):`<p class="muted">${translated("Aucun événement actif.")}</p>`}
+  function alertVideoLink(event) {
+    return event.video_url ? `<a href="${esc(analysisApi(event.video_url))}" target="_blank" rel="noopener">${esc(translated("Voir la vidéo"))}</a>` : "";
+  }
+  function eventCards(items,label,icon){return items?.length?items.map(item=>{const when=item.timestamp?new Date(item.timestamp).toLocaleString(window.trafficLanguage.locale(),{dateStyle:"full",timeStyle:"medium"}):"Date indisponible";return `<div class="event"><b><img class="event-type-icon" src="/web/icons/${icon}.png?v=zone-icon-swap-1" alt="" width="22" height="22"> ${esc(translated(label))} · ${esc(displayClass(item.class||""))}</b><small>${esc(item.zone||item.line||"")} · ${Number(item.seconds||0).toFixed(1)} s${item.type==="APPROCHE ZONE INTERDITE"&&Number.isFinite(item.distance_m)?` · ≈ ${item.distance_m} m`:""} · suivi #${esc(item.track_id??"—")}</small><small>${esc(when)}${item.location?` · ${esc(item.location)}`:""}</small>${item.image_url?`<a class="event-image-link" href="${esc(analysisApi(item.image_url))}" target="_blank" rel="noopener"><img class="event-image" src="${esc(analysisApi(item.image_url))}" alt="Frame annotée de l’événement" loading="lazy"><span>Ouvrir l’image complète</span></a>`:""}${alertVideoLink(item)}</div>`}).join(""):`<p class="muted">${translated("Aucun événement actif.")}</p>`}
   function table(headers,rows){return `<table class="data-table"><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.length?rows.map(row=>`<tr>${row.map(cell=>`<td>${cell}</td>`).join("")}</tr>`).join(""):`<tr><td colspan="${headers.length}" class="muted">Aucune donnée disponible</td></tr>`}</tbody></table>`}
   function slowdownTable(lanes={}){
     return table(["Voie / zone","Véhicules mesurés","Vitesse médiane","Ralentissement"],Object.entries(lanes).map(([name, lane])=>[
@@ -318,6 +322,7 @@
       if (document.activeElement !== input) input.value = value ?? 100;
       paintSizeSlider(input, $(kind + "-size-value"));
     }
+    renderVideoLayers(data);
     const opacity=$("slowdown-opacity");
     opacity.disabled=!data.source;
     $("slowdown-enabled").disabled=!data.source;
@@ -349,14 +354,16 @@
   async function refreshState(){try{const data=await request("/api/state");installState(data);$("connection").classList.toggle("offline",!data.source&&!data.running);return data}catch(error){$("connection").className="status-pill offline";$("connection").innerHTML="<i></i>API indisponible";return null}}
   function connectSocket(){if(analysisId)return;if(state.socket?.readyState===WebSocket.OPEN)return;const proto=location.protocol==="https:"?"wss":"ws";const socket=new WebSocket(`${proto}://${location.host}/api/live`);state.socket=socket;socket.onmessage=event=>{try{installState(JSON.parse(event.data))}catch{}};socket.onclose=()=>setTimeout(connectSocket,1300);socket.onerror=()=>socket.close()}
 
-  function profileFrameSize(){const saved=state.profile?.size||[],active=state.live?.frame_size||[],img=$("editor-frame");return Number(saved[0])>0&&Number(saved[1])>0?saved:Number(active[0])>0&&Number(active[1])>0?active:[img.naturalWidth||1,img.naturalHeight||1]}
-  function getFrameGeometry(){const img=$("editor-frame"),stage=$("editor-stage"),canvas=$("editor-canvas");if(!img.naturalWidth||!img.naturalHeight||!stage.clientWidth)return null;const rect=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1;if(!rect.width||!rect.height)return null;const backingScaleX=dpr,backingScaleY=dpr;const targetWidth=Math.round(rect.width*backingScaleX),targetHeight=Math.round(rect.height*backingScaleY);if(canvas.width!==targetWidth)canvas.width=targetWidth;if(canvas.height!==targetHeight)canvas.height=targetHeight;const imageRect=img.getBoundingClientRect(),ratio=Math.min(imageRect.width/img.naturalWidth,imageRect.height/img.naturalHeight),width=img.naturalWidth*ratio,height=img.naturalHeight*ratio;const x=imageRect.left-rect.left+(imageRect.width-width)/2,y=imageRect.top-rect.top+(imageRect.height-height)/2;const ctx=canvas.getContext("2d");ctx.setTransform(canvas.width/rect.width,0,0,canvas.height/rect.height,0,0);return {ctx,rect,width,height,x,y,scale:ratio,canvas,dpr}}
-  function imagePointFromEvent(event){const geo=getFrameGeometry();if(!geo)return null;const x=event.clientX-geo.rect.left-geo.x,y=event.clientY-geo.rect.top-geo.y;if(x<0||y<0||x>geo.width||y>geo.height)return null;const [sourceWidth,sourceHeight]=profileFrameSize();return [x/geo.scale*sourceWidth/$("editor-frame").naturalWidth,y/geo.scale*sourceHeight/$("editor-frame").naturalHeight]}
-  function toCanvas(point,geo){const [sourceWidth,sourceHeight]=profileFrameSize();return [geo.x+point[0]*($("editor-frame").naturalWidth/sourceWidth)*geo.scale,geo.y+point[1]*($("editor-frame").naturalHeight/sourceHeight)*geo.scale]}
+  let liveLineEdit = false;
+  const editorImage = () => $(liveLineEdit ? "video-stream" : "editor-frame");
+  function profileFrameSize(){const saved=state.profile?.size||[],active=state.live?.frame_size||[],img=editorImage();return Number(saved[0])>0&&Number(saved[1])>0?saved:Number(active[0])>0&&Number(active[1])>0?active:[img.naturalWidth||1,img.naturalHeight||1]}
+  function getFrameGeometry(){const img=editorImage(),stage=$(liveLineEdit?"video-stage":"editor-stage"),canvas=$(liveLineEdit?"live-line-canvas":"editor-canvas");if(!img.naturalWidth||!img.naturalHeight||!stage.clientWidth)return null;const rect=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1;if(!rect.width||!rect.height)return null;const backingScaleX=dpr,backingScaleY=dpr;const targetWidth=Math.round(rect.width*backingScaleX),targetHeight=Math.round(rect.height*backingScaleY);if(canvas.width!==targetWidth)canvas.width=targetWidth;if(canvas.height!==targetHeight)canvas.height=targetHeight;const imageRect=img.getBoundingClientRect(),ratio=Math.min(imageRect.width/img.naturalWidth,imageRect.height/img.naturalHeight),width=img.naturalWidth*ratio,height=img.naturalHeight*ratio;const x=imageRect.left-rect.left+(imageRect.width-width)/2,y=imageRect.top-rect.top+(imageRect.height-height)/2;const ctx=canvas.getContext("2d");ctx.setTransform(canvas.width/rect.width,0,0,canvas.height/rect.height,0,0);return {ctx,rect,width,height,x,y,scale:ratio,canvas,dpr}}
+  function imagePointFromEvent(event){const geo=getFrameGeometry();if(!geo)return null;const x=event.clientX-geo.rect.left-geo.x,y=event.clientY-geo.rect.top-geo.y;if(x<0||y<0||x>geo.width||y>geo.height)return null;const [sourceWidth,sourceHeight]=profileFrameSize();return [x/geo.scale*sourceWidth/editorImage().naturalWidth,y/geo.scale*sourceHeight/editorImage().naturalHeight]}
+  function toCanvas(point,geo){const [sourceWidth,sourceHeight]=profileFrameSize();return [geo.x+point[0]*(editorImage().naturalWidth/sourceWidth)*geo.scale,geo.y+point[1]*(editorImage().naturalHeight/sourceHeight)*geo.scale]}
   function drawEditor(){const geo=getFrameGeometry();if(!geo)return;const {ctx,canvas}=geo;ctx.clearRect(0,0,canvas.width,canvas.height);const size=state.profile?.size||[$("editor-frame").naturalWidth,$("editor-frame").naturalHeight];
     const polygon=(points,color,label,fill=true)=>{if(!points?.length)return;const p=points.map(point=>toCanvas(point,geo));if(p.length>1){ctx.beginPath();ctx.moveTo(...p[0]);p.slice(1).forEach(q=>ctx.lineTo(...q));if(points.length>=3)ctx.closePath();if(fill&&points.length>=3){ctx.fillStyle=color+"22";ctx.fill()}ctx.strokeStyle=color;ctx.lineWidth=3;ctx.stroke()}p.forEach(q=>{ctx.beginPath();ctx.arc(q[0],q[1],5,0,Math.PI*2);ctx.fillStyle="#f7fff5";ctx.fill();ctx.strokeStyle=color;ctx.lineWidth=2;ctx.stroke()});ctx.fillStyle=color;ctx.font="bold 14px system-ui";ctx.fillText(label,p[0][0]+9,p[0][1]-9)};
-    const dirs=state.profile?.zones||{};for(const [direction,roles] of Object.entries(dirs))for(const [role,points] of Object.entries(roles||{}))if(points?.length>=3)polygon(points,role==="in"?"#78f24a":"#39a5ff",`${direction} ${role.toUpperCase()}`,true);
-    for(const [name,points] of Object.entries(state.profile?.custom_zones||{}))polygon(points,state.selected?.kind==="zone"&&state.selected.name===name?"#ffffff":(state.profile.parking_zones||[]).includes(name)?"#39a5ff":(state.profile.named_zones||[]).includes(name)?"#72f000":"#ff4148",(state.profile.parking_zones||[]).includes(name)?`P · ${name}`:name,true);
+    const dirs=liveLineEdit?{}:state.profile?.zones||{};for(const [direction,roles] of Object.entries(dirs))for(const [role,points] of Object.entries(roles||{}))if(points?.length>=3)polygon(points,state.selected?.name===`Voie ${direction} · ${role}`&&state.selected.kind==="approach"?"#ffffff":role==="in"?"#78f24a":"#39a5ff",`${direction} ${role.toUpperCase()}`,true);
+    for(const [name,points] of Object.entries(liveLineEdit?{}:state.profile?.custom_zones||{}))polygon(points,state.selected?.kind==="zone"&&state.selected.name===name?"#ffffff":(state.profile.parking_zones||[]).includes(name)?"#39a5ff":(state.profile.named_zones||[]).includes(name)?"#72f000":"#ff4148",(state.profile.parking_zones||[]).includes(name)?`P · ${name}`:name,true);
     for(const [name,points] of Object.entries(state.profile?.count_lines||{}))polygon(points,state.selected?.kind==="line"&&state.selected.name===name?"#ffffff":"#72f000",name,false);
     if(state.draft.length){const preview=state.cursor&&(state.drawing||state.calibration)?[...state.draft,state.cursor]:state.draft;const isZone=$("draw-type").value!=="line";polygon(preview,state.calibration?"#ff5e65":"#ffd43b",state.calibration?`Calibrage ${state.draft.length}/${state.calibrationPointCount}`:`${$("draw-type").value==="line"?$("line-name").value:$("zone-name").value} · ${state.draft.length} point(s)`,isZone&&preview.length>=3)}
     const sizeLabel=`${size[0]||0} × ${size[1]||0}`;$("frame-size").textContent=size[0]?sizeLabel:"—";
@@ -385,6 +392,187 @@
     setDrawingFields();profileElements();drawEditor();}
   $("draw-type").onchange=()=>{state.selected=null;state.draft=[];setDrawingFields();if($("draw-type").value==="approach")loadZoneRules(approachName());drawEditor()};
   ["zone-named","zone-forbidden"].forEach(id=>$(id).onchange=()=>{if($("draw-type").value==="approach"||$("zone-named").checked||$("zone-forbidden").checked)return;toast("Sélectionnez au moins une fonction pour une zone.",true)});
+  const liveLineCanvas = $("live-line-canvas");
+  const lineEditButton = $("edit-live-lines");
+  const movementPickButton = $("pick-live-movement");
+  let pickingMovement = false, movementOrigin = null, pendingMovementEdit = null;
+  function closeMovementPicker() {
+    pickingMovement=false; movementOrigin=null;
+    movementPickButton.setAttribute("aria-pressed","false");
+    $("pick-movement-status").textContent="";
+  }
+  movementPickButton.onclick = async () => {
+    if (savingShape || shapeDrag) return;
+    if (pickingMovement) {
+      closeMovementPicker();
+      await lineEditButton.onclick();
+      return;
+    }
+    if (!liveLineEdit) await lineEditButton.onclick();
+    if (!liveLineEdit) return;
+    if (Object.keys(state.profile?.count_lines || {}).length < 2) {
+      await lineEditButton.onclick();
+      return toast(tr("Au moins deux lignes sont nécessaires.","At least two lines are required."),true);
+    }
+    pickingMovement=true; movementOrigin=null;
+    movementPickButton.setAttribute("aria-pressed","true");
+    $("pick-movement-status").textContent=translated("Clique sur la ligne de départ.");
+  };
+  function editorPointer(type, listener) {
+    for (const canvas of [$("editor-canvas"), liveLineCanvas]) canvas.addEventListener(type, listener);
+  }
+  lineEditButton.onclick = async () => {
+    if (shapeDrag || savingShape) return;
+    if (!liveLineEdit) {
+      if (!state.live?.source) return toast("Aucune source chargée",true);
+      await loadEditor();
+      if (!state.profile) return;
+      state.drawing=false; state.calibration=false; state.draft=[]; state.selected=null;
+    }
+    if (liveLineEdit) closeMovementPicker();
+    liveLineEdit = !liveLineEdit;
+    liveLineCanvas.hidden = !liveLineEdit;
+    lineEditButton.setAttribute("aria-pressed", String(liveLineEdit));
+    if (liveLineEdit) drawEditor();
+  };
+  window.addEventListener("traffic-view-change", () => {
+    if (location.hash !== "#live" && liveLineEdit) {
+      cancelShapeDrag();
+      closeMovementPicker();
+      liveLineEdit=false;liveLineCanvas.hidden=true;
+      lineEditButton.setAttribute("aria-pressed","false");
+    }
+  });
+  $("video-stream").addEventListener("load", () => { if (liveLineEdit) drawEditor(); });
+  new ResizeObserver(() => {if(liveLineEdit) drawEditor();}).observe($("video-stage"));
+  let shapeDrag = null, savingShape = false;
+  function editorShapes(profile) {
+    const shapes = [
+      ...Object.keys(profile?.count_lines || {}).map(name => ({kind:"line",name})),
+      ...Object.keys(profile?.custom_zones || {}).map(name => ({kind:"zone",name})),
+    ];
+    for (const [direction, roles] of Object.entries(profile?.zones || {})) {
+      for (const [role, points] of Object.entries(roles)) {
+        if (points.length >= 3) shapes.push({kind:"approach",name:`Voie ${direction} · ${role}`,direction,role});
+      }
+    }
+    return shapes;
+  }
+  function shapePoints(profile, shape) {
+    if (shape.kind === "line") return profile.count_lines[shape.name];
+    if (shape.kind === "zone") return profile.custom_zones[shape.name];
+    return profile.zones[shape.direction][shape.role];
+  }
+  function shapeHit(event) {
+    const geo = getFrameGeometry();
+    if (!geo || !imagePointFromEvent(event)) return null;
+    const x = event.clientX - geo.rect.left, y = event.clientY - geo.rect.top;
+    const shapes = editorShapes(state.profile).filter(shape => !liveLineEdit || shape.kind==="line").map(shape => ({
+      shape, pixels: shapePoints(state.profile, shape).map(point => toCanvas(point, geo))
+    }));
+    const distance = ([ax,ay],[bx,by]) => {
+      const dx=bx-ax, dy=by-ay;
+      const t=Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy || 1)));
+      return Math.hypot(x-ax-t*dx,y-ay-t*dy);
+    };
+    let vertexHit = null, edgeHit = null, nearestVertex = 10, nearestEdge = 10, containing = null;
+    for (const {shape,pixels} of shapes) {
+      let inside = false;
+      for (const [i,point] of pixels.entries()) {
+        const d = Math.hypot(x-point[0], y-point[1]);
+        if (d < nearestVertex) {nearestVertex=d;vertexHit={shape,vertex:i};}
+        if (shape.kind === "line" && i === pixels.length-1) continue;
+        const next = pixels[(i+1)%pixels.length];
+        const edge = distance(point,next);
+        if (edge < nearestEdge) {nearestEdge=edge;edgeHit={shape,vertex:null};}
+        if ((point[1]>y)!==(next[1]>y) && x<(next[0]-point[0])*(y-point[1])/(next[1]-point[1])+point[0]) inside=!inside;
+      }
+      if (inside && shape.kind !== "line") containing={shape,vertex:null};
+    }
+    return vertexHit || edgeHit || containing;
+  }
+  editorPointer("pointerdown", event => {
+    if (event.button !== 0 || state.drawing || state.calibration || savingShape || shapeDrag) return;
+    const hit = shapeHit(event);
+    if (!hit) return;
+    if (pickingMovement && event.currentTarget === liveLineCanvas) {
+      const name=hit.shape.name;
+      if (!movementOrigin) {
+        movementOrigin=name;
+        selectElement("line",name);
+        $("pick-movement-status").textContent=translated("Clique sur la ligne d’arrivée.");
+      } else if (movementOrigin !== name) {
+        const route=movementOrigin+" → "+name;
+        closeMovementPicker();
+        lineEditButton.onclick();
+        pendingMovementEdit=route;
+        command("options",{layer_route:route}).catch(()=>{pendingMovementEdit=null;});
+      }
+      return;
+    }
+    selectElement(hit.shape.kind,hit.shape.name);
+    const points = shapePoints(state.profile,hit.shape);
+    shapeDrag={...hit,id:event.pointerId,origin:imagePointFromEvent(event),points,
+      original:points.map(point=>point.slice()),client:[event.clientX,event.clientY],moved:false};
+    event.currentTarget.setPointerCapture(event.pointerId);
+  });
+  editorPointer("pointermove",event => {
+    const drag=shapeDrag;
+    if (!drag || drag.id!==event.pointerId) {
+      if (!state.drawing && !state.calibration) {
+        const hit=shapeHit(event);
+        event.currentTarget.style.cursor=hit ? (hit.vertex==null?"move":"grab") : "";
+      }
+      return;
+    }
+    if (!drag.moved && Math.hypot(event.clientX-drag.client[0],event.clientY-drag.client[1])<3) return;
+    const geo=getFrameGeometry();
+    if (!geo) return;
+    const size=profileFrameSize();
+    const pointer=[(event.clientX-geo.rect.left-geo.x)*size[0]/geo.width,
+      (event.clientY-geo.rect.top-geo.y)*size[1]/geo.height];
+    const affected=drag.vertex==null?drag.original:[drag.original[drag.vertex]];
+    const delta=pointer.map((value,i)=>Math.max(-Math.min(...affected.map(p=>p[i])),
+      Math.min(size[i]-Math.max(...affected.map(p=>p[i])),value-drag.origin[i])));
+    drag.original.forEach((point,i)=>{
+      if(drag.vertex==null || drag.vertex===i) drag.points[i]=point.map((value,j)=>value+delta[j]);
+    });
+    drag.moved=true;
+    drawEditor();
+  });
+  function cancelShapeDrag() {
+    if (!shapeDrag) return;
+    const {points,original}=shapeDrag;
+    shapeDrag=null;
+    points.splice(0,points.length,...original);
+    drawEditor();
+  }
+  editorPointer("pointercancel",cancelShapeDrag);
+  editorPointer("lostpointercapture",cancelShapeDrag);
+  editorPointer("pointerup",async event=>{
+    const drag=shapeDrag;
+    if (!drag || event.pointerId!==drag.id) return;
+    shapeDrag=null;
+    if (!drag.moved) return;
+    const distinct=new Set(drag.points.map(point=>point.map(Math.round).join(","))).size;
+    if(distinct < (drag.shape.kind==="line"?2:3)){
+      drag.points.splice(0,drag.points.length,...drag.original);
+      drawEditor();
+      return;
+    }
+    savingShape=true;
+    try {await saveDrawingProfile(state.profile);}
+    catch(error){drag.points.splice(0,drag.points.length,...drag.original);toast(error.message,true);}
+    finally{savingShape=false;profileElements();drawEditor();}
+  });
+  window.addEventListener("keydown",event=>{
+    if ((!$("view-zones").classList.contains("active") && !liveLineEdit) || event.target.closest?.("input,select,textarea,[contenteditable=true]")) return;
+    if (event.key==="Escape" && shapeDrag) cancelShapeDrag();
+    if (event.key==="Delete" && !state.drawing && !state.calibration && state.selected && !shapeDrag && !savingShape && !pickingMovement && !event.repeat){
+      event.preventDefault();
+      $("delete-selected").click();
+    }
+  });
   $("editor-canvas").addEventListener("pointermove",event=>{if(!state.drawing&&!state.calibration)return;state.cursor=imagePointFromEvent(event);drawEditor()});$("editor-canvas").addEventListener("pointerleave",()=>{state.cursor=null;drawEditor()});
   $("editor-canvas").addEventListener("contextmenu",event=>{if(state.drawing||state.calibration){event.preventDefault();undoDrawingPoint()}});
   $("editor-canvas").addEventListener("pointerdown",event=>{if(!state.drawing&&!state.calibration)return;if(event.button!==0)return;const point=imagePointFromEvent(event);if(!point||(state.calibration&&state.draft.length>=state.calibrationPointCount))return;state.draft.push(point);state.cursor=null;drawEditor();if(!state.calibration&&$("draw-type").value==="line"&&state.draft.length===2)finishDrawing()});
@@ -483,11 +671,11 @@
     }else if(type==="line"){const name=$("line-name").value.trim();if(!name)return toast("Donnez un nom à la ligne.",true);profile.count_lines=profile.count_lines||{};profile.count_lines[name]=points;writeLineRules(profile,name);state.selected={kind:"line",name};
     }else{const direction=$("approach-direction").value,role=$("approach-role").value;profile.zones=profile.zones||{};profile.zones[direction]=profile.zones[direction]||{in:[],out:[]};profile.zones[direction][role]=points;const name=approachName();writeZoneRules(profile,name);state.selected={kind:"approach",name}}
     profile.size=profile.size||state.live?.frame_size||[$("editor-frame").naturalWidth,$("editor-frame").naturalHeight];state.profile=profile;state.draft=[];state.cursor=null;try{const result=await saveDrawingProfile(profile);toast(result.message||`${result.filename} mis à jour · fonctions actives.`);if(!previousSelection&&type==="custom")$("zone-name").value=nextName("Z",Object.keys(state.profile.custom_zones||{}));if(!previousSelection&&type==="line")$("line-name").value=nextName("L",Object.keys(state.profile.count_lines||{}));state.drawing=!previousSelection&&type!=="approach";if(state.drawing)state.selected=null;profileElements();drawEditor()}catch(error){toast(error.message,true)}}
-  $("delete-selected").onclick=async()=>{if(!state.selected)return toast("Sélectionnez un élément à supprimer.",true);const profile=state.profile,selected=state.selected;if(selected.kind==="zone"){delete profile.custom_zones[selected.name];profile.parking_zones=(profile.parking_zones||[]).filter(name=>name!==selected.name);for(const key of ["custom_zone_classes","forbidden_zone_classes","stationary_thresholds","zone_vehicle_thresholds","forbidden_thresholds","forbidden_distance_px"])delete profile[key]?.[selected.name];profile.named_zones=(profile.named_zones||[]).filter(x=>x!==selected.name);profile.forbidden_zones=(profile.forbidden_zones||[]).filter(x=>x!==selected.name)}else if(selected.kind==="line"){delete profile.count_lines[selected.name];delete profile.count_line_directions?.[selected.name];delete profile.count_line_classes?.[selected.name];profile.wrong_way_lines=(profile.wrong_way_lines||[]).filter(x=>x!==selected.name)}else{const match=selected.name.match(/^Voie ([NSEO]) · (in|out)$/);if(match){
+  $("delete-selected").onclick=async()=>{if(savingShape||shapeDrag)return;if(!state.selected)return toast("Sélectionnez un élément à supprimer.",true);const profile=structuredClone(state.profile),selected=state.selected;if(selected.kind==="zone"){delete profile.custom_zones[selected.name];profile.parking_zones=(profile.parking_zones||[]).filter(name=>name!==selected.name);for(const key of ["custom_zone_classes","forbidden_zone_classes","stationary_thresholds","zone_vehicle_thresholds","forbidden_thresholds","forbidden_distance_px"])delete profile[key]?.[selected.name];profile.named_zones=(profile.named_zones||[]).filter(x=>x!==selected.name);profile.forbidden_zones=(profile.forbidden_zones||[]).filter(x=>x!==selected.name)}else if(selected.kind==="line"){delete profile.count_lines[selected.name];delete profile.count_line_directions?.[selected.name];delete profile.count_line_classes?.[selected.name];profile.wrong_way_lines=(profile.wrong_way_lines||[]).filter(x=>x!==selected.name)}else{const match=selected.name.match(/^Voie ([NSEO]) · (in|out)$/);if(match){
       profile.zones[match[1]][match[2]]=[];
       for(const key of ["custom_zone_classes","forbidden_zone_classes","stationary_thresholds","zone_vehicle_thresholds","forbidden_thresholds","forbidden_distance_px"])delete profile[key]?.[selected.name];
       for(const key of ["named_zones","forbidden_zones"])profile[key]=(profile[key]||[]).filter(name=>name!==selected.name);
-    }}state.selected=null;try{await request("/api/zones",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({filename:profileFilename(),profile})});toast("Élément supprimé et profil mis à jour.");profileElements();drawEditor();await refreshState()}catch(e){toast(e.message,true)}};
+    }}savingShape=true;try{await saveDrawingProfile(profile);state.selected=null;toast("Élément supprimé et profil mis à jour.");profileElements();drawEditor()}catch(e){toast(e.message,true)}finally{savingShape=false}};
   $("save-zones").onclick=async()=>{if(!state.profile)return toast("Aucun profil actif.",true);const filename=window.trafficLanguage.prompt("Nom du profil de zones",profileFilename());if(filename===null)return;try{const result=await saveDrawingProfile(state.profile,filename.toLowerCase().endsWith(".json")?filename:`${filename}.json`,true);toast(result.message||`Profil sauvegardé et activé : ${result.filename}`);profileElements();drawEditor()}catch(e){toast(e.message,true)}};
   $("load-zones").onclick=async()=>{const name=$("zone-profile-select").value;if(!name)return toast("Sélectionnez un profil JSON.",true);try{await command("load_profile",{profile:name});state.newCameraProfile=null;await loadEditor()}catch{}};
   $("apply-zone-settings").onclick=async()=>{
@@ -519,6 +707,145 @@
   $("video-stream").onclick=event=>{if(!state.live?.crop_click)return;const image=$("video-stream"),rect=image.getBoundingClientRect(),ratio=Math.min(rect.width/image.naturalWidth,rect.height/image.naturalHeight),width=image.naturalWidth*ratio,height=image.naturalHeight*ratio,left=rect.left+(rect.width-width)/2,top=rect.top+(rect.height-height)/2,viewX=(event.clientX-left)/ratio,viewY=(event.clientY-top)/ratio;if(viewX<0||viewY<0||viewX>image.naturalWidth||viewY>image.naturalHeight)return;const [sourceWidth,sourceHeight]=state.live.frame_size||[image.naturalWidth,image.naturalHeight];command("select_track",{x:viewX*sourceWidth/image.naturalWidth,y:viewY*sourceHeight/image.naturalHeight}).catch(()=>{})};
 
   const lastSlowdownOpacity=new Map();
+  const videoLayerFields = [...$("video-layers").querySelectorAll("[data-layer]")];
+  const videoLayerLegends = {
+    off: "",
+    speed: settings => `Bleu 0 · vert ~${settings.speed_max / 2} · rouge ≥ ${settings.speed_max} km/h. Surface calibrée.`,
+    paths: "Vert · parcours suivis pendant la période.",
+    acceleration: settings => `Bleu ≤ −${settings.acceleration_max} · vert 0 · rouge ≥ +${settings.acceleration_max} m/s². Carte fluide ${settings.route ? "entre les deux lignes" : "sur la surface calibrée"}.`,
+    stop: settings => `Bleu faible · vert ~${settings.stop_max / 2} · rouge ≥ ${settings.stop_max} s. Arrêt estimé à ${settings.stop_speed} km/h ou moins.`,
+    occupancy: settings => `Bleu faible · vert ~${settings.occupancy_max / 2} · rouge ≥ ${settings.occupancy_max} %. Part du temps observé avec présence.`,
+  };
+  let movementGeometry;
+  let movementSource;
+  let movementRefresh = 0;
+  function movementVolumeChart(route, counts, total, period) {
+    const colors = {car:"#78ef20", motorcycle:"#ff8d3d", truck:"#ffc936", bus:"#bd8aff", bicycle:"#49dfc9"};
+    const entries = Object.entries(colors).filter(([name]) => counts[name]?.count > 0);
+    const point = (r, a) => [100 + r * Math.cos(a), 100 + r * Math.sin(a)].map(x => x.toFixed(2)).join(" ");
+    const max = Math.max(1, ...entries.map(([name]) => counts[name].count));
+    const sectors = entries.map(([name,color], i) => {
+      const sweep = 2 * Math.PI / entries.length;
+      const start = -Math.PI / 2 + i * sweep + .025, end = start + sweep - .05;
+      const inner = 24;
+      const outer = Math.sqrt(inner ** 2 + (82 ** 2 - inner ** 2) * counts[name].count / max);
+      const arc = sweep - .05 > Math.PI ? 1 : 0;
+      const d = ["M",point(outer,start),"A",outer,outer,0,arc,1,point(outer,end),
+        "L",point(inner,end),"A",inner,inner,0,arc,0,point(inner,start),"Z"].join(" ");
+      return `<path d="${d}" fill="${color}"><title>${esc(displayClass(name))} · ${counts[name].count}</title></path>`;
+    }).join("");
+    const legend = entries.map(([name,color]) =>
+      `<li><span style="background:${color}" aria-hidden="true"></span>${esc(displayClass(name))}<b>${counts[name].count}</b></li>`).join("");
+    return `<div class="movement-volume">
+      <b>${esc(route)}</b><small>${esc(period)}</small>
+      <div class="movement-volume-total"><strong>${total.toLocaleString(window.trafficLanguage.locale())}</strong> ${translated("Volume total")}</div>
+      ${entries.length ? `<svg viewBox="0 0 200 200" width="200" height="200" role="img" aria-label="${esc(translated("Volume par classe"))}">
+        <circle cx="100" cy="100" r="82" fill="none" stroke="currentColor" opacity=".18"/>
+        ${sectors}</svg><ul>${legend}</ul>` : `<p class="muted">${translated("Aucun trajet sur cette période.")}</p>`}
+    </div>`;
+  }
+  function renderVideoLayers(data) {
+    const source = JSON.stringify([data.source, data.profile_name, data.video_layer_lines]);
+    if (source !== movementSource) {
+      movementSource = source;
+      movementGeometry = undefined;
+      movementRefresh = 0;
+    }
+    const syncGuide = current => {
+      window.renderMovementGuide(
+        {...current, video_layer_geometry: movementGeometry},
+        (route, points) => command("options", {movement_for: route, movement_points: points}).catch(() => {})
+      );
+      if (pendingMovementEdit && current.video_layer?.route === pendingMovementEdit && !$("movement-draw").disabled) {
+        pendingMovementEdit=null;
+        $("movement-draw").click();
+      }
+    };
+    syncGuide(data);
+    if (data.video_layer?.route && Date.now() >= movementRefresh) {
+      movementRefresh = Date.now() + 3000;
+      request("/api/zones").then(profile => {
+        if (source !== movementSource) return;
+        movementGeometry = profile.count_lines || {};
+        if (state.live) syncGuide(state.live);
+      }).catch(() => {});
+    }
+    const settings = data.video_layer || {};
+    const lines = data.video_layer_lines || [];
+    const choices = {
+      lane: data.video_layer_lanes || [],
+      route: lines.flatMap(from => lines.filter(to => to !== from).map(to => from + " → " + to)),
+    };
+    for (const field of videoLayerFields) {
+      const key = field.dataset.layer;
+      if (choices[key] && field.dataset.choices !== JSON.stringify(choices[key])) {
+        field.replaceChildren(new Option(key === "lane" ? "Toutes" : "Tous", ""),
+          ...choices[key].map(value => new Option(value, value)));
+        field.dataset.choices = JSON.stringify(choices[key]);
+      }
+      const group = field.closest("[data-layer-for]");
+      if (group) group.hidden = !group.dataset.layerFor.split(" ").includes(settings.mode);
+      field.disabled = !data.source || (key === "route" && !["paths", "acceleration"].includes(settings.mode)) || Boolean(group?.hidden);
+      if (document.activeElement !== field && settings[key] != null) field.value = settings[key];
+    }
+    const movementRoute = $("live-movement-route");
+    const movementPeriod = $("live-movement-period");
+    const signature = JSON.stringify(choices.route);
+    if (movementRoute.dataset.choices !== signature) {
+      movementRoute.replaceChildren(new Option(tr("Choisir un trajet", "Choose a movement"), ""),
+        ...choices.route.map(route => new Option(route, route)));
+      movementRoute.dataset.choices = signature;
+    }
+    movementRoute.value = settings.route || "";
+    movementRoute.disabled = !data.source || !choices.route.length;
+    movementPeriod.value = settings.seconds || 60;
+    movementPeriod.disabled = !movementRoute.value;
+    const movement = $("live-movement-results");
+    const movementStats = data.video_layer_movement || {};
+    const counts = movementStats.classes || {};
+    const showSeconds = value => Number.isFinite(value)
+      ? value.toLocaleString(window.trafficLanguage.locale(), {maximumFractionDigits: 1}) + " s" : "—";
+    if (movementRoute.value) {
+      const total = Object.values(counts).reduce((sum, item) => sum + item.count, 0);
+      const rows = ["car", "motorcycle", "truck", "bus", "bicycle"]
+        .filter(name => name !== "bicycle" || counts[name])
+        .map(name => [esc(displayClass(name)), String(counts[name]?.count || 0), showSeconds(counts[name]?.mean_seconds)]);
+      const open = movement.querySelector("details")?.open;
+      movement.innerHTML = movementVolumeChart(movementRoute.value, counts, total, movementPeriod.selectedOptions[0]?.textContent || "") +
+        '<p>' + tr("Temps moyen de parcours", "Mean travel time") + ' · <b>' +
+        showSeconds(movementStats.mean_seconds) + '</b></p>' +
+        '<details' + (open ? ' open' : '') + '><summary>' + translated("Détail par classe") + '</summary>' +
+        table([tr("Classe", "Class"), tr("Nombre", "Count"), tr("Temps moyen", "Mean time")], rows) + '</details>' +
+        '<small class="muted">' + tr("Les deux franchissements doivent être dans la période.",
+          "Both crossings must be within the selected period.") + '</small>';
+    } else {
+      movement.textContent = choices.route.length
+        ? tr("Sélectionne deux lignes pour afficher le comptage.", "Select two lines to display counts.")
+        : tr("Au moins deux lignes sont nécessaires.", "At least two lines are required.");
+    }
+    $("video-layer-opacity").textContent = (settings.opacity ?? 60) + " %";
+    const requiresCalibration = ["speed", "stop", "acceleration"].includes(settings.mode);
+    $("video-layer-legend").textContent = requiresCalibration && (!data.speed_calibrated || data.speed_approximate)
+      ? "Calibrez la chaussée à quatre points pour afficher cette couche."
+      : (typeof videoLayerLegends[settings.mode] === "function"
+        ? videoLayerLegends[settings.mode](settings) : videoLayerLegends[settings.mode] || "");
+  }
+  $("live-movement-route").onchange = event =>
+    command("options", {layer_route: event.target.value}).catch(() => {});
+  $("live-movement-period").onchange = event =>
+    command("options", {layer_seconds: Number(event.target.value)}).catch(() => {});
+  for (const field of videoLayerFields) {
+    field.addEventListener("change", () => {
+      const key = field.dataset.layer;
+      if (field.type === "number" && (!field.value || !field.reportValidity())) return;
+      const value = ["opacity", "seconds"].includes(key) || field.type === "number" ? Number(field.value) : field.value;
+      command("options", {["layer_" + key]: value}).catch(() => {});
+    });
+  }
+  $("video-layers").querySelector('[data-layer="opacity"]').addEventListener("input", event => {
+    $("video-layer-opacity").textContent = event.target.value + " %";
+  });
+
   $("slowdown-enabled").onchange=event=>{
     const slider=$("slowdown-opacity"), source=slider.dataset.source;
     if(!source)return;
@@ -578,7 +905,53 @@
   $("start-speed-calibration").onclick=()=>beginSpeedCalibration(4);
   $("start-distance-calibration").onclick=()=>beginSpeedCalibration(2);
 
-  function renderAssets(kind,nodeId){const node=$(nodeId),items=state.assets?.[kind]||[];node.innerHTML=items.length?items.map(item=>`<div class="asset-row"><div><b>${esc(item.name)}</b><small>${kind==="profiles"?`${esc(item.source_name||"Source non identifiée")} · `:""}${kind==="profiles"?`${(item.size/1024).toFixed(1)} Ko`:`${(item.size/1048576).toFixed(1)} Mo`}</small></div><span>${kind==="videos"?`<button class="button green small" data-load-video="${esc(item.name)}">Charger</button>`:""}<button class="button secondary small" data-rename-kind="${item.kind}" data-name="${esc(item.name)}">Renommer</button><button class="button danger small" data-delete-kind="${item.kind}" data-name="${esc(item.name)}">Supprimer</button></span></div>`).join(""):`<p class="muted">Aucun fichier disponible.</p>`}
+  function renderAssets(kind,nodeId){const node=$(nodeId),items=state.assets?.[kind]||[];node.innerHTML=items.length?items.map(item=>`<div class="asset-row"><div><b>${esc(item.name)}</b><small>${kind==="profiles"?`${esc(item.source_name||"Source non identifiée")} · `:""}${kind==="profiles"?`${(item.size/1024).toFixed(1)} Ko`:`${(item.size/1048576).toFixed(1)} Mo`}</small></div><span>${kind==="videos"?`<button class="button green small" data-load-video="${esc(item.name)}">Charger</button>`:""}${kind==="models" && /\.pt$/i.test(item.name)?`<button class="button secondary small" data-export-model="${esc(item.name)}">${exportLabels()[0]}</button>`:""}<button class="button secondary small" data-rename-kind="${item.kind}" data-name="${esc(item.name)}">Renommer</button><button class="button danger small" data-delete-kind="${item.kind}" data-name="${esc(item.name)}">Supprimer</button></span></div>`).join(""):`<p class="muted">Aucun fichier disponible.</p>`}
+  const exportLabels = () => ({
+    fr:["Convertir en TensorRT","Conversion et validation sur","Moteur prêt","Échec de la conversion","Un moteur existe déjà pour ce GPU.","Une conversion est déjà en cours.","Un GPU NVIDIA compatible CUDA est requis."],
+    en:["Convert to TensorRT","Exporting and validating on","Engine ready","Export failed","An engine already exists for this GPU.","An export is already running.","A CUDA-capable NVIDIA GPU is required."],
+    pt:["Converter para TensorRT","A converter e validar em","Motor pronto","Falha na conversão","Já existe um motor para esta GPU.","Já existe uma conversão em curso.","É necessária uma GPU NVIDIA compatível com CUDA."],
+  }[localStorage.getItem("tricolor-language")] || ["Convertir en TensorRT","Conversion et validation sur","Moteur prêt","Échec de la conversion","Un moteur existe déjà pour ce GPU.","Une conversion est déjà en cours.","Un GPU NVIDIA compatible CUDA est requis."]);
+  let lastExport = "";
+  function renderModelExport(job) {
+    const [button,running,ready,failed] = exportLabels();
+    for (const node of document.querySelectorAll("[data-export-model]")) {
+      node.disabled = job.status === "running";
+      node.textContent = button;
+    }
+    const output = $("model-export-status");
+    if (job.status === "running") output.textContent = running + " " + job.gpu + " · " + job.source;
+    else if (job.status === "completed") output.textContent = ready + " · " + job.output;
+    else if (job.status === "failed") output.textContent = failed + " · " + job.source;
+    else output.textContent = "";
+  }
+  async function pollModelExport() {
+    if (location.hash !== "#library") return;
+    try {
+      const job = await request("/api/model-export");
+      renderModelExport(job);
+      const signature = job.status + ":" + job.output;
+      if (job.status === "completed" && lastExport !== signature) {
+        lastExport = signature;
+        await loadAssets();
+        await refreshState();
+        renderModelExport(job);
+      }
+    } catch {}
+  }
+  $("asset-models").addEventListener("click", async event => {
+    const button = event.target.closest("[data-export-model]");
+    if (!button || button.disabled) return;
+    button.disabled = true;
+    try {
+      const job = await request("/api/model-export/" + encodeURIComponent(button.dataset.exportModel), {method:"POST"});
+      renderModelExport(job);
+    } catch (error) {
+      const labels = exportLabels();
+      $("model-export-status").textContent = labels[({exists:4,busy:5,cuda_required:6})[error.message]] || labels[3];
+      button.disabled = false;
+    }
+  });
+  setInterval(pollModelExport, 2500);
   async function loadAssets(){try{state.assets=await request("/api/assets");renderAssets("videos","asset-videos");renderAssets("profiles","asset-profiles");renderAssets("models","asset-models");if(state.live)fillMediaSelectors(state.live);document.querySelectorAll("[data-load-video]").forEach(button=>button.onclick=async()=>{const source=button.dataset.loadVideo,profile=state.assets.profiles.find(item=>profileMatchesSource(item.source_name,source))?.name||"Sans zones";$("source-select").value=source;$("profile-select").value=profile;$("zone-profile-select").value=profile;try{await command("load_source",{source,profile});showView("live")}catch(error){toast(error.message,true)}});document.querySelectorAll("[data-rename-kind]").forEach(button=>button.onclick=async()=>{const old=button.dataset.name,ext=old.includes(".")?old.slice(old.lastIndexOf(".")):"",typed=window.trafficLanguage.prompt("Nouveau nom (conservez l’extension)",old);if(typed===null||typed===old)return;const name=typed.includes(".")?typed:`${typed}${ext}`;try{await request(`/api/assets/${button.dataset.renameKind}/${encodeURIComponent(old)}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({name})});toast("Fichier renommé.");await loadAssets();await refreshState()}catch(error){toast(error.message,true)}});document.querySelectorAll("[data-delete-kind]").forEach(button=>button.onclick=async()=>{const name=button.dataset.name;if(!window.trafficLanguage.confirm(`Supprimer définitivement ${name} ?`))return;try{await request(`/api/assets/${button.dataset.deleteKind}/${encodeURIComponent(name)}`,{method:"DELETE"});toast("Fichier supprimé.");await loadAssets();await refreshState()}catch(error){toast(error.message,true)}});applyLanguage()}catch(error){toast(error.message,true)}}$("refresh-assets").onclick=loadAssets;
 
   async function loadRecordings(){try{const items=await request("/api/recordings");const node=$("recording-list");node.innerHTML=items.length?items.map(item=>`<div class="recording"><span><b>${esc(item.name)}</b><small>${(item.size/1048576).toFixed(1)} Mo · ${new Date(item.modified*1000).toLocaleString(window.trafficLanguage.locale())}</small></span><span><button class="button secondary small" data-play="${esc(item.name)}">Lire</button> <a class="button green small" href="${analysisApi(`/api/recordings/${encodeURIComponent(item.name)}/play?download=true`)}">Télécharger</a> <button class="button danger small" data-delete="${esc(item.name)}">Supprimer</button></span></div>`).join(""):`<p class="muted">Aucun enregistrement disponible.</p>`;node.querySelectorAll("[data-play]").forEach(button=>button.onclick=()=>{const player=$("recording-player");player.onerror=()=>toast("Lecture impossible. La conversion vidéo a échoué.",true);player.src=analysisApi(`/api/recordings/${encodeURIComponent(button.dataset.play)}/play`);player.load();player.play().catch(error=>toast(error.message||"Lecture vidéo indisponible.",true))});node.querySelectorAll("[data-delete]").forEach(button=>button.onclick=async()=>{if(!window.trafficLanguage.confirm(`${tr("Supprimer définitivement","Delete permanently")} ${button.dataset.delete} ?`))return;try{await request(`/api/recordings/${encodeURIComponent(button.dataset.delete)}`,{method:"DELETE"});const player=$("recording-player");player.pause();player.removeAttribute("src");player.load();await loadRecordings();toast("Enregistrement supprimé.")}catch(error){toast(error.message,true)}});applyLanguage()}catch(e){toast(e.message,true)}}$("refresh-recordings").onclick=loadRecordings;
@@ -770,7 +1143,7 @@
   function renderReport(report){const summary=report.summary||{},lines=report.lines||{},zones=report.zones||[],classes=report.class_detection_frames||{},events=report.events||[],maxLine=Math.max(1,...Object.values(lines).flatMap(line=>[Number(line.in_total)||0,Number(line.out_total)||0])),maxClass=Math.max(1,...Object.values(classes).map(Number));$("report-title").textContent=`${report.source||"Vidéo"} · rapport`;
     $("report-content").innerHTML=`<div class="report-meta">${esc(report.camera_location||"Lieu non renseigné")} · ${esc(report.zone_profile||"Sans zones")}<br>${esc(report.started_at||"Début inconnu")} → ${esc(report.completed_at||"Fin inconnue")} · ${Number(report.duration_seconds||0).toFixed(1)} s · ${(Number(report.processed_frames)||0).toLocaleString()} images</div>
     <div class="report-stats"><article><small>Traversées comptées</small><b>${Number(summary.total_crossings||0)}</b></article><article><small>Arrêts confirmés</small><b>${Number(summary.stop_events||0)}</b></article><article><small>Alertes ZT</small><b>${Number(summary.forbidden_zone_events||0)}</b></article><article><small>Vitesse moyenne</small><b>${summary.average_speed_kmh==null?"—":`${Number(summary.average_speed_kmh).toFixed(1)} km/h`}</b></article><article><small>Inférence moyenne / pic</small><b>${Number(summary.mean_inference_fps||0).toFixed(1)} / ${Number(summary.peak_inference_fps||0).toFixed(1)} FPS</b></article></div>
-    <div class="report-chart-grid"><section class="panel"><h3>Détections par classe · somme des images</h3>${Object.entries(classes).length?Object.entries(classes).map(([name,value])=>reportBar(name,value,maxClass,"var(--green)")).join(""):`<p class="muted">Aucune détection comptabilisée.</p>`}</section><section class="panel"><h3>Comptage par ligne et sens</h3>${Object.entries(lines).length?Object.entries(lines).map(([name,line])=>`<div class="report-line"><b>${esc(name)}</b>${reportBar("IN",line.in_total,maxLine,"var(--green)")}${reportBar("OUT",line.out_total,maxLine,"var(--violet)")}<small>IN : ${esc(Object.entries(line.in_by_class||{}).map(([k,v])=>`${k} ${v}`).join(" · ")||"—")}<br>OUT : ${esc(Object.entries(line.out_by_class||{}).map(([k,v])=>`${k} ${v}`).join(" · ")||"—")}</small></div>`).join(""):`<p class="muted">Aucune ligne de comptage.</p>`}</section><section class="panel"><h3>Occupation des zones</h3>${zones.length?zones.map(zone=>`<div class="report-line"><b>${esc(zone.name)}</b>${reportBar("Objets max.",zone.max_objects_in_frame,Math.max(1,...zones.map(item=>Number(item.max_objects_in_frame)||0)),"var(--yellow)")}${reportBar("Séjour max. (s)",zone.max_dwell_seconds,Math.max(1,...zones.map(item=>Number(item.max_dwell_seconds)||0)),"var(--red)")}<small>${zone.named?"ZN":""}${zone.named&&zone.forbidden?" · ":""}${zone.forbidden?"ZT":""}</small></div>`).join(""):`<p class="muted">Aucune zone personnalisée.</p>`}</section><section class="panel"><h3>Événements confirmés (${events.length})</h3>${events.length?`<div class="report-events">${events.map(event=>`<div><b>${esc(event.type||"Événement")} · ${esc(event.class||"classe inconnue")}</b><small>${esc(event.timestamp||"")} · ${esc(event.zone||event.line||"")} · ${Number(event.seconds||0).toFixed(1)} s · #${esc(event.track_id??"—")}</small></div>`).join("")}</div>`:`<p class="muted">Aucun événement confirmé pendant cette analyse.</p>`}</section></div>`;
+    <div class="report-chart-grid"><section class="panel"><h3>Détections par classe · somme des images</h3>${Object.entries(classes).length?Object.entries(classes).map(([name,value])=>reportBar(name,value,maxClass,"var(--green)")).join(""):`<p class="muted">Aucune détection comptabilisée.</p>`}</section><section class="panel"><h3>Comptage par ligne et sens</h3>${Object.entries(lines).length?Object.entries(lines).map(([name,line])=>`<div class="report-line"><b>${esc(name)}</b>${reportBar("IN",line.in_total,maxLine,"var(--green)")}${reportBar("OUT",line.out_total,maxLine,"var(--violet)")}<small>IN : ${esc(Object.entries(line.in_by_class||{}).map(([k,v])=>`${k} ${v}`).join(" · ")||"—")}<br>OUT : ${esc(Object.entries(line.out_by_class||{}).map(([k,v])=>`${k} ${v}`).join(" · ")||"—")}</small></div>`).join(""):`<p class="muted">Aucune ligne de comptage.</p>`}</section><section class="panel"><h3>Occupation des zones</h3>${zones.length?zones.map(zone=>`<div class="report-line"><b>${esc(zone.name)}</b>${reportBar("Objets max.",zone.max_objects_in_frame,Math.max(1,...zones.map(item=>Number(item.max_objects_in_frame)||0)),"var(--yellow)")}${reportBar("Séjour max. (s)",zone.max_dwell_seconds,Math.max(1,...zones.map(item=>Number(item.max_dwell_seconds)||0)),"var(--red)")}<small>${zone.named?"ZN":""}${zone.named&&zone.forbidden?" · ":""}${zone.forbidden?"ZT":""}</small></div>`).join(""):`<p class="muted">Aucune zone personnalisée.</p>`}</section><section class="panel"><h3>Événements confirmés (${events.length})</h3>${events.length?`<div class="report-events">${events.map(event=>`<div><b>${esc(event.type||"Événement")} · ${esc(event.class||"classe inconnue")}</b><small>${esc(event.timestamp||"")} · ${esc(event.zone||event.line||"")} · ${Number(event.seconds||0).toFixed(1)} s · #${esc(event.track_id??"—")}</small>${alertVideoLink(event)}</div>`).join("")}</div>`:`<p class="muted">Aucun événement confirmé pendant cette analyse.</p>`}</section></div>`;
     $("report-content").insertAdjacentHTML("beforeend",`<section class="panel"><h3>Ralentissements par voie</h3>${slowdownTable(report.slowdowns)}</section>`);
     renderLineAnalytics(report);
     reportDialog.showModal();

@@ -2,7 +2,15 @@
 
 (() => {
   const storageKey = "tricolor-language";
-  const messages = new Map();
+  const messages = new Map([["Couches d’analyse vidéo", "Video analysis layers"], ["Indicateur", "Indicator"], ["Aucune couche", "No layer"], ["Vitesse moyenne", "Mean speed"], ["Trajectoires cumulées", "Cumulative trajectories"], ["Accélération entre lignes", "Acceleration between lines"], ["Temps d’arrêt", "Stopped time"], ["Occupation", "Occupancy"], ["Rendu", "Rendering"], ["Grille", "Grid"], ["Carte de chaleur fluide", "Smooth heatmap"], ["Opacité", "Opacity"], ["Tous les véhicules", "All vehicles"], ["Voie ou zone", "Lane or zone"], ["Toutes", "All"], ["Tous", "All"], ["Mouvement entre lignes", "Movement between lines"], ["Période", "Time window"], ["Trajet", "Movement"], ["Rouge à partir de (km/h)", "Red from (km/h)"], ["Rouge à partir de (s)", "Red from (s)"], ["Rouge à partir de (%)", "Red from (%)"], ["Échelle ± (m/s²)", "Scale ± (m/s²)"], ["Vitesse maximale pour considérer un arrêt (km/h)", "Maximum speed for a stop (km/h)"], ["Tracer le mouvement", "Draw movement"], ["Enregistrer le tracé", "Save movement path"], ["Tracé automatique", "Automatic path"], ["Les points sont enregistrés au relâchement. Échap ferme le mode édition.", "Points are saved on release. Escape closes edit mode."], ["Choose a movement", "Choose a movement"], ["Mean travel time", "Mean travel time"], ["Mean time", "Mean time"], ["Both crossings must be within the selected period.", "Both crossings must be within the selected period."], ["Choose a movement between two lines.", "Choose a movement between two lines."], ["Calibrez la chaussée à quatre points pour afficher cette couche.", "Calibrate the road with four points to display this layer."], ["Vert · parcours suivis pendant la période.", "Green · paths tracked during the time window."]]);
+  messages.set("Surveillance matérielle", "Hardware monitoring");
+  messages.set("Volume total", "Total volume");
+  messages.set("Volume par classe", "Volume by class");
+  messages.set("Détail par classe", "Breakdown by class");
+  messages.set("Aucun trajet sur cette période.", "No trips in this time window.");
+  messages.set("Choisir deux lignes", "Select two lines");
+  messages.set("Clique sur la ligne de départ.", "Click the starting line.");
+  messages.set("Clique sur la ligne d’arrivée.", "Click the destination line.");
   const originals = new WeakMap();
   const attributes = new WeakMap();
   const trackedAttributes = ["placeholder", "title", "aria-label", "alt"];

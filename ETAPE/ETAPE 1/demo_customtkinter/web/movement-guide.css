@@ -1,0 +1,12 @@
+#movement-guide{position:absolute;inset:0;width:100%;height:100%;z-index:3;pointer-events:none}
+#movement-guide[hidden]{display:none}
+#movement-guide.editing{pointer-events:auto;cursor:crosshair}
+#movement-guide>path{fill:none;stroke:#78ff18;stroke-width:4;stroke-dasharray:9 12;vector-effect:non-scaling-stroke;animation:movement-dash .8s linear infinite}
+#movement-guide g path{fill:white;stroke:#203315;stroke-width:1;vector-effect:non-scaling-stroke}
+#movement-guide circle{fill:#77f500;stroke:white;stroke-width:2;vector-effect:non-scaling-stroke}
+@keyframes movement-dash{to{stroke-dashoffset:-21}}
+@media(prefers-reduced-motion:reduce){#movement-guide>path{animation:none}}
+
+#movement-guide:not(.editing)>path{stroke:transparent;stroke-width:20;stroke-dasharray:none;animation:none;pointer-events:stroke;cursor:grab;touch-action:none}
+#movement-guide:not(.editing) g{visibility:hidden}
+#movement-guide.editing{touch-action:none}

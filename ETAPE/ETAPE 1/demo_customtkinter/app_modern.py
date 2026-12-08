@@ -816,6 +816,8 @@ class ModernDemo(Demo):
                 directory.mkdir(parents=True, exist_ok=True)
                 frame = self.render_zones(self.frame.copy())
                 if backend.cv2.imwrite(str(directory / filename), frame):
+                    clip_path = (directory / filename).with_suffix(".mp4")
+                    self.clip_pending[clip_path] = (self.clip_slot - 80, self.clip_slot + 80)
                     for scope in pending:
                         self._capacity_evidence[scope] = filename
             except (OSError, backend.cv2.error):

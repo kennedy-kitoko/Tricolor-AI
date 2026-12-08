@@ -44,6 +44,7 @@ services:
       - ./app_modern.py:/app/app_modern.py:ro
       - ./app.py:/app/app.py:ro
       - ./traffic_slowdown.py:/app/traffic_slowdown.py:ro
+      - ./traffic_video_layers.py:/app/traffic_video_layers.py:ro
       - ./traffic_plate.py:/app/traffic_plate.py:ro
       - ./traffic_analyses.py:/app/traffic_analyses.py:ro
       - ./traffic_models.py:/app/traffic_models.py:ro

@@ -56,6 +56,20 @@ class ControlPayload(APIContract):
     crop_click: bool | None = None
     slowdown_heatmap_opacity: int | None = Field(default=None, ge=0, le=100)
     slowdown_source: str | None = None
+    layer_mode: Literal["off", "speed", "paths", "stop", "occupancy", "acceleration"] | None = None
+    layer_style: Literal["grid", "heatmap"] | None = None
+    layer_opacity: int | None = Field(default=None, ge=0, le=100)
+    layer_kind: Literal["", "car", "motorcycle", "truck", "bus"] | None = None
+    layer_lane: str | None = Field(default=None, max_length=200)
+    movement_for: str | None = Field(default=None, max_length=405)
+    movement_points: list[tuple[int, int]] | None = Field(default=None, max_length=80)
+    layer_route: str | None = Field(default=None, max_length=405)
+    layer_speed_max: int | None = Field(default=None, ge=1, le=250)
+    layer_stop_max: int | None = Field(default=None, ge=1, le=300)
+    layer_occupancy_max: int | None = Field(default=None, ge=1, le=100)
+    layer_acceleration_max: float | None = Field(default=None, ge=0.1, le=15)
+    layer_stop_speed: float | None = Field(default=None, ge=0, le=20)
+    layer_seconds: Literal[15, 30, 60, 120, 300] | None = None
     person_blur: bool | None = None
     person_blur_source: str | None = None
     x: float | None = None

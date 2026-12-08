@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import re
 import hashlib
 import json
 import mimetypes
 import os
+import tempfile
 import requests
 import subprocess
 import threading
@@ -39,6 +41,9 @@ EXPORT_DIR = Path(os.environ.get("TRICOLOR_EXPORT_DIR", "/exports"))
 CONFIG_PATH = Path(os.environ.get("TRICOLOR_CONFIG", "/root/.config/tricolorai/control_config.json"))
 LANGUAGE_PATH = Path(os.environ.setdefault("TRICOLOR_INTERFACE_LANGUAGE_PATH", str(CONFIG_PATH.parent / "interface-language")))
 CAMERAS_PATH = CONFIG_PATH.parent / "cameras.json"
+CAMERA_TELEGRAM_DIR = Path(os.environ.setdefault(
+    "TRICOLOR_CAMERA_TELEGRAM_DIR", str(CONFIG_PATH.parent / "camera-telegram")
+))
 IS_WORKER = os.environ.get("TRICOLOR_ANALYSIS_WORKER") == "1"
 MAP_LIVE_DIR = Path(os.environ.get("TRICOLOR_MAP_LIVE_DIR", "/tmp/tricolor-map"))
 analyses = AnalysisRegistry(Path(__file__).resolve(), CONFIG_PATH, EXPORT_DIR)
@@ -205,11 +210,16 @@ def state_snapshot() -> dict[str, Any]:
     forbidden = [dict(alert) for alert in ui.forbidden_zone_alerts.values()]
     wrong_way = [dict(alert) for alert in ui.line_wrong_way_alerts.values()]
     waits = [dict(alert) for alert in ui.zone_wait_alerts.values()]
-    for event in [*stops, *forbidden, *wrong_way, *waits]:
+    slowdown_alerts = [dict(alert) for alert in ui.slowdowns.alerts.values()]
+    for event in [*stops, *forbidden, *wrong_way, *waits, *slowdown_alerts]:
         image_name = event.get("image_file") or ui.event_snapshot_files.get(str(event.get("event_key", "")))
         if image_name:
             event["image_file"] = image_name
             event["image_url"] = f"/api/evidence/{quote(str(image_name))}"
+            clip_name = Path(image_name).with_suffix(".mp4").name
+            event.pop("video_url", None)
+            if (EXPORT_DIR / "alertes" / clip_name).is_file():
+                event["video_url"] = f"/api/evidence/{quote(clip_name)}"
         else:
             event["image_url"] = f"/api/events/{quote(str(event.get('event_key', '')), safe='')}/image.jpg"
     perf = list(ui.perf_history)
@@ -222,6 +232,12 @@ def state_snapshot() -> dict[str, Any]:
     capacity_source, capacity_events = getattr(ui, "latest_capacity_events", ("", []))
     if capacity_source != str(ui.source or ""):
         capacity_events = []
+    capacity_events = [dict(event) for event in capacity_events]
+    for event in capacity_events:
+        if event.get("image"):
+            clip_name = Path(event["image"]).with_suffix(".mp4").name
+            if (EXPORT_DIR / "alertes" / clip_name).is_file():
+                event["video_url"] = f"/api/evidence/{quote(clip_name)}"
     return {
         "camera_id": os.environ.get("TRICOLOR_ANALYSIS_CAMERA_ID") or None,
         "source": str(ui.source or ""),
@@ -270,7 +286,11 @@ def state_snapshot() -> dict[str, Any]:
         "crop_click": bool(ui.crop_click_enabled.get()),
         "slowdown_heatmap_opacity": ui.slowdown_heatmap_opacity_by_source.get(str(ui.source), 0),
         "slowdowns": {name: lane.current for name, lane in ui.slowdowns.lanes.items()},
-        "slowdown_alerts": list(ui.slowdowns.alerts.values()),
+        "slowdown_alerts": slowdown_alerts,
+        "video_layer": ui.video_layers.options.copy(),
+        "video_layer_movement": ui.video_layers.movement_stats(),
+        "video_layer_lines": list(ui.line_counters),
+        "video_layer_lanes": [*(f"Voie {direction}" for direction in DIRECTIONS), *ui.custom_zone_detectors],
         "person_blur": bool(ui.source) and ui.person_blur_by_source.get(str(ui.source), True),
         "adaptive": config.model_dump(),
         "location": ui.camera_location_var.get(),
@@ -300,6 +320,210 @@ def map_page_redirect():
 @app.get("/map/embed", response_class=HTMLResponse)
 def map_page():
     return FileResponse(ROOT / "camera_map.html", headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
+
+
+def hardware_snapshot():
+    import csv
+    import platform
+    import shutil
+    import subprocess
+
+    result = {"system": platform.system(), "architecture": platform.machine(),
+              "logical_cpus": os.cpu_count(), "memory": None, "load": None,
+              "storage": {}, "gpus": None}
+    try:
+        wanted = {"MemTotal", "MemAvailable", "SwapTotal", "SwapFree"}
+        info = {}
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            key, _, value = line.partition(":")
+            if key in wanted:
+                info[key] = int(value.split()[0]) * 1024
+        result["memory"] = {
+            "total": info["MemTotal"], "available": info["MemAvailable"],
+            "swap_total": info["SwapTotal"], "swap_free": info["SwapFree"],
+        }
+        result["load"] = os.getloadavg()
+    except (OSError, ValueError, KeyError, AttributeError):
+        pass
+    for key, path in (("data", DATA_DIR), ("zones", ZONE_DIR), ("exports", EXPORT_DIR)):
+        try:
+            disk = shutil.disk_usage(path)
+            result["storage"][key] = {"total": disk.total, "free": disk.free}
+        except OSError:
+            continue
+    try:
+        query = "name,driver_version,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw"
+        output = subprocess.run(
+            ["nvidia-smi", "--query-gpu=" + query, "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, check=True, timeout=2,
+        ).stdout
+        keys = ("name", "driver", "utilization", "memory_used_mib", "memory_total_mib", "temperature_c", "power_w")
+        result["gpus"] = [dict(zip(keys, (value.strip() for value in row)))
+                          for row in csv.reader(output.splitlines()) if len(row) == len(keys)]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return result
+
+
+hardware_history = deque(maxlen=8640)
+hardware_lock = threading.Lock()
+hardware_stop = asyncio.Event()
+
+
+def hardware_counters():
+    ticks = [int(x) for x in Path("/proc/stat").read_text().splitlines()[0].split()[1:9]]
+    network = [line.split(":", 1) for line in Path("/proc/net/dev").read_text().splitlines()[2:]]
+    counters = [values.split() for name, values in network if name.strip() != "lo"]
+    return (sum(ticks), ticks[3] + ticks[4], sum(int(x[0]) for x in counters),
+            sum(int(x[8]) for x in counters), time.monotonic())
+
+
+def collect_hardware(previous):
+    data = hardware_snapshot()
+    data.update(timestamp=time.time(), cpu_percent=None, rx_bytes_s=None, tx_bytes_s=None)
+    try:
+        now = hardware_counters()
+        if previous:
+            total, idle, rx, tx, elapsed = [a - b for a, b in zip(now, previous)]
+            if total > 0:
+                data["cpu_percent"] = round(100 * min(1, max(0, 1 - idle / total)), 1)
+            if elapsed > 0:
+                data["rx_bytes_s"] = max(0, rx / elapsed)
+                data["tx_bytes_s"] = max(0, tx / elapsed)
+        previous = now
+    except (OSError, ValueError, IndexError):
+        previous = None
+    with hardware_lock:
+        hardware_history.append(data)
+    return previous
+
+
+async def hardware_loop():
+    previous = None
+    while not hardware_stop.is_set():
+        started = time.monotonic()
+        previous = await asyncio.to_thread(collect_hardware, previous)
+        try:
+            await asyncio.wait_for(hardware_stop.wait(), max(0.1, 10 - (time.monotonic() - started)))
+        except asyncio.TimeoutError:
+            continue
+
+
+@app.on_event("startup")
+async def start_hardware_monitor():
+    if not IS_WORKER:
+        hardware_stop.clear()
+        app.state.hardware_task = asyncio.create_task(hardware_loop())
+
+
+@app.on_event("shutdown")
+async def stop_hardware_monitor():
+    task = getattr(app.state, "hardware_task", None)
+    if task is not None:
+        hardware_stop.set()
+        await task
+
+
+@app.get("/api/hardware")
+def hardware_status():
+    with hardware_lock:
+        current = hardware_history[-1] if hardware_history else None
+    return current if current is not None else hardware_snapshot()
+
+
+@app.get("/api/hardware/history")
+def hardware_series(seconds: int = 900):
+    cutoff = time.time() - max(60, min(seconds, 86400))
+    with hardware_lock:
+        records = [sample for sample in hardware_history if sample["timestamp"] >= cutoff]
+    stride = max(1, (len(records) + 359) // 360)
+    return records[::stride] if stride == 1 else [*records[:-1:stride], records[-1]]
+
+
+hardware_plot_lock = threading.Lock()
+
+
+@app.get("/api/hardware/chart.svg")
+def hardware_chart(seconds: int = 900, lang: str = "fr"):
+    from datetime import datetime, timezone
+    from io import BytesIO
+
+    try:
+        from matplotlib.backends.backend_svg import FigureCanvasSVG
+        from matplotlib.dates import DateFormatter
+        from matplotlib.figure import Figure
+    except ImportError:
+        return Response(status_code=503)
+
+    records = hardware_series(seconds)
+    labels = {
+        "fr": ("CPU", "RAM", "Disque des exports", "Réseau entrant", "Réseau sortant",
+               "GPU", "VRAM", "Température GPU", "Puissance GPU", "En attente de mesures"),
+        "en": ("CPU", "RAM", "Export disk", "Network receive", "Network transmit",
+               "GPU", "VRAM", "GPU temperature", "GPU power", "Waiting for samples"),
+        "pt": ("CPU", "RAM", "Disco de exportações", "Rede recebida", "Rede enviada",
+               "GPU", "VRAM", "Temperatura GPU", "Potência GPU", "A aguardar medições"),
+    }.get(lang)
+    if labels is None:
+        labels = ("CPU", "RAM", "Disque des exports", "Réseau entrant", "Réseau sortant",
+                  "GPU", "VRAM", "Température GPU", "Puissance GPU", "En attente de mesures")
+
+    def number(value):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return float("nan")
+
+    def percentage(used, total):
+        return 100 * number(used) / float(total) if number(total) > 0 else float("nan")
+
+    def used(sample, key, total, available):
+        value = sample.get(key) or {}
+        return percentage(number(value.get(total)) - number(value.get(available)), value.get(total))
+
+    charts = [
+        (labels[0], "%", 100, [number(r.get("cpu_percent")) for r in records]),
+        (labels[1], "%", 100, [used(r, "memory", "total", "available") for r in records]),
+        (labels[2], "%", 100, [used(r.get("storage", {}), "exports", "total", "free") for r in records]),
+        (labels[3], "MiB/s", None, [number(r.get("rx_bytes_s")) / 1048576 for r in records]),
+        (labels[4], "MiB/s", None, [number(r.get("tx_bytes_s")) / 1048576 for r in records]),
+    ]
+    latest = records[-1] if records else {}
+    for index, gpu in enumerate(latest.get("gpus") or []):
+        cards = [(record.get("gpus") or [])[index:index+1] for record in records]
+        cards = [row[0] if row else {} for row in cards]
+        suffix = f" · {gpu['name']}" if index == 0 else f" · GPU {index + 1}"
+        charts.extend([
+            (labels[5]+suffix, "%", 100, [number(g.get("utilization")) for g in cards]),
+            (labels[6]+suffix, "%", 100, [percentage(g.get("memory_used_mib"), g.get("memory_total_mib")) for g in cards]),
+            (labels[7]+suffix, "°C", None, [number(g.get("temperature_c")) for g in cards]),
+            (labels[8]+suffix, "W", None, [number(g.get("power_w")) for g in cards]),
+        ])
+
+    timestamps = [datetime.fromtimestamp(sample["timestamp"], timezone.utc) for sample in records]
+    rows = (len(charts) + 1) // 2
+    with hardware_plot_lock:
+        fig = Figure(figsize=(12, rows * 2.25), facecolor="#101713", layout="constrained")
+        axes = fig.subplots(rows, 2, squeeze=False).flat
+        for axis, (title, unit, ceiling, values) in zip(axes, charts):
+            axis.set_facecolor("#182019")
+            axis.set_title(title, loc="left", color="#f2f5ef", fontsize=10)
+            axis.set_ylabel(unit, color="#c6d2c7")
+            axis.tick_params(colors="#c6d2c7", labelsize=8)
+            axis.grid(alpha=.2)
+            axis.xaxis.set_major_formatter(DateFormatter("%H:%M", tz=timezone.utc))
+            if ceiling:
+                axis.set_ylim(0, ceiling)
+            axis.set_xlabel("UTC", color="#c6d2c7", fontsize=8)
+            if any(np.isfinite(values)):
+                axis.plot(timestamps, values, color="#82ef32", linewidth=1.7, marker="." if len(values) < 3 else None)
+            else:
+                axis.text(.5, .52, labels[9], ha="center", transform=axis.transAxes, color="#c6d2c7")
+        for axis in axes:
+            axis.set_visible(False)
+        output = BytesIO()
+        FigureCanvasSVG(fig).print_svg(output)
+    return Response(output.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/line-analytics")
@@ -423,13 +647,13 @@ async def event_snapshot(event_key: str):
 
 @app.get("/api/evidence/{filename}")
 def event_evidence(filename: str):
-    if Path(filename).name != filename or Path(filename).suffix.lower() not in {".jpg", ".jpeg"}:
+    if Path(filename).name != filename or Path(filename).suffix.lower() not in {".jpg", ".jpeg", ".mp4"}:
         raise HTTPException(400, "Nom d’image invalide.")
     evidence_dir = (EXPORT_DIR / "alertes").resolve()
     path = (evidence_dir / filename).resolve()
     if path.parent != evidence_dir or not path.is_file():
         raise HTTPException(404, "Image d’alerte introuvable.")
-    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    return FileResponse(path, media_type="video/mp4" if path.suffix == ".mp4" else "image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 async def mjpeg_frames():
@@ -617,6 +841,14 @@ async def control(request: ControlRequest):
             ui.save_control_config()
             ui._save_camera_location()
         elif action == "options":
+            if payload.get("movement_points") is not None:
+                route = ui.video_layers.options["route"]
+                if route and payload.get("movement_for") == route:
+                    ui.video_layers.movement_points = (route, payload["movement_points"])
+            for key in ui.video_layers.options:
+                value = payload.get(f"layer_{key}")
+                if value is not None:
+                    ui.video_layers.options[key] = value
             if payload.get("slowdown_heatmap_opacity") is not None:
                 if not ui.source or payload.get("slowdown_source") != str(ui.source):
                     raise ValueError("La source active a changé. Rechargez ses réglages.")
@@ -814,6 +1046,80 @@ def asset_path(kind: str, filename: str) -> tuple[Path, set[str]]:
     raise HTTPException(404, "Fichier introuvable.")
 
 
+model_export_lock = threading.Lock()
+model_export = {"status": "idle"}
+
+
+def export_tensor_rt(source: Path, destination: Path):
+    import shutil
+    import sys
+    from tempfile import TemporaryDirectory
+
+    try:
+        with TemporaryDirectory(prefix="trt-export-", dir=DATA_DIR) as directory:
+            checkpoint = Path(directory) / source.name
+            shutil.copyfile(source, checkpoint)
+            program = """
+import sys
+import numpy as np
+from ultralytics import YOLO
+source = YOLO(sys.argv[1])
+engine = source.export(format="engine", imgsz=640, batch=1, device=0, half=True)
+result = YOLO(str(engine), task=source.task).predict(np.zeros((640, 640, 3), dtype=np.uint8),
+                                                     imgsz=640, device=0, verbose=False)
+if not result:
+    raise RuntimeError("TensorRT validation produced no result")
+"""
+            log = Path(directory) / "export.log"
+            with log.open("wb") as output:
+                process = subprocess.run([sys.executable, "-c", program, str(checkpoint)],
+                                         stdout=output, stderr=subprocess.STDOUT, timeout=2700)
+            if process.returncode:
+                with log.open("rb") as output:
+                    output.seek(max(0, log.stat().st_size - 4096))
+                    print(output.read().decode(errors="replace"), flush=True)
+                raise RuntimeError("TensorRT export or validation failed")
+            engine = checkpoint.with_suffix(".engine")
+            if not engine.stat().st_size:
+                raise RuntimeError("Empty TensorRT engine")
+            os.link(engine, destination)
+        with model_export_lock:
+            model_export["status"] = "completed"
+    except Exception as error:
+        print(f"TensorRT export failed: {type(error).__name__}", flush=True)
+        with model_export_lock:
+            model_export["status"] = "failed"
+            model_export["error"] = "exists" if isinstance(error, FileExistsError) else "export_failed"
+
+
+@app.get("/api/model-export")
+def model_export_status():
+    with model_export_lock:
+        return model_export.copy()
+
+
+@app.post("/api/model-export/{filename}", status_code=202)
+def launch_model_export(filename: str):
+    source, _ = asset_path("model", filename)
+    if source.suffix.lower() != ".pt":
+        raise HTTPException(400, "pt_required")
+    if not torch.cuda.is_available():
+        raise HTTPException(503, "cuda_required")
+    gpu = torch.cuda.get_device_name(0)
+    suffix = re.sub(r"[^a-zA-Z0-9]+", "-", gpu).strip("-").lower()
+    destination = source.with_name(f"{source.stem}-{suffix}.engine")
+    with model_export_lock:
+        if model_export["status"] == "running":
+            raise HTTPException(409, "busy")
+        if destination.exists():
+            raise HTTPException(409, "exists")
+        model_export.clear()
+        model_export.update(status="running", source=source.name, output=destination.name, gpu=gpu)
+        thread = threading.Thread(target=export_tensor_rt, args=(source, destination), daemon=True)
+        thread.start()
+        return model_export.copy()
+
+
 def ensure_asset_inactive(kind: str, path: Path):
     def check():
         assert ui is not None
@@ -889,6 +1195,9 @@ def cameras_read():
             cameras = []
     except (OSError, json.JSONDecodeError):
         cameras = []
+    for camera in cameras:
+        key = hashlib.sha256(str(camera["id"]).encode()).hexdigest()
+        camera["telegram_configured"] = (CAMERA_TELEGRAM_DIR / (key + ".json")).is_file()
     live_path = MAP_LIVE_DIR / "live.json"
     try:
         active = json.loads(live_path.read_text(encoding="utf-8"))
@@ -924,7 +1233,7 @@ def camera_profile_path(profile_name: str) -> Path:
 
 
 @app.post("/api/cameras")
-async def cameras_write(item: dict[str, Any]):
+async def cameras_write(item: dict[str, Any], request: Request):
     try:
         name = str(item.get("name", "")).strip()[:80]
         source = str(item.get("source", "")).strip()[:400]
@@ -932,6 +1241,32 @@ async def cameras_write(item: dict[str, Any]):
         if not name or not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
             raise ValueError("Nom ou coordonnées invalides.")
         camera_id = str(item.get("id") or f"cam-{int(time.time() * 1000)}")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", camera_id):
+            raise ValueError("Identifiant caméra invalide.")
+        telegram_mode = item.get("telegram_mode", "keep")
+        if telegram_mode not in {"keep", "custom", "default", "reuse"}:
+            raise ValueError("Mode Telegram invalide.")
+        secret_path = CAMERA_TELEGRAM_DIR / (hashlib.sha256(camera_id.encode()).hexdigest() + ".json")
+        if telegram_mode != "keep":
+            if request.url.hostname not in {"localhost", "127.0.0.1", "::1"} or any(
+                header in request.headers for header in ("forwarded", "x-forwarded-for", "x-forwarded-host")
+            ):
+                raise HTTPException(403, "Configurez Telegram depuis l’interface locale de Traffic AI.")
+        if telegram_mode == "reuse":
+            source_id = str(item.get("telegram_source_camera") or "")
+            source_key = hashlib.sha256(source_id.encode()).hexdigest()
+            try:
+                credentials = json.loads((CAMERA_TELEGRAM_DIR / (source_key + ".json")).read_text(encoding="utf-8"))
+                token, chat_id = credentials["bot_token"], credentials["chat_id"]
+            except (OSError, ValueError, KeyError, TypeError):
+                raise ValueError("Cette destination Telegram n’est plus disponible.")
+        elif telegram_mode == "custom":
+            token = str(item.get("telegram_token") or "").strip()
+            chat_id = str(item.get("telegram_chat_id") or "").strip()
+            if not re.fullmatch(r"[0-9]{5,20}:[A-Za-z0-9_-]{20,100}", token):
+                raise ValueError("Jeton du bot Telegram invalide.")
+            if not re.fullmatch(r"-?[0-9]{1,20}|@[A-Za-z0-9_]{5,32}", chat_id):
+                raise ValueError("Identifiant du chat Telegram invalide.")
         CAMERAS_PATH.parent.mkdir(parents=True, exist_ok=True)
         try:
             cameras = json.loads(CAMERAS_PATH.read_text(encoding="utf-8"))
@@ -959,6 +1294,18 @@ async def cameras_write(item: dict[str, Any]):
         temp = CAMERAS_PATH.with_suffix(".tmp")
         temp.write_text(json.dumps(cameras, ensure_ascii=False, indent=2), encoding="utf-8")
         temp.replace(CAMERAS_PATH)
+        if telegram_mode in {"custom", "reuse"}:
+            CAMERA_TELEGRAM_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=CAMERA_TELEGRAM_DIR, delete=False) as secret:
+                temporary = Path(secret.name)
+                try:
+                    json.dump({"bot_token": token, "chat_id": chat_id}, secret)
+                    secret.close()
+                    temporary.replace(secret_path)
+                finally:
+                    temporary.unlink(missing_ok=True)
+        elif telegram_mode == "default":
+            secret_path.unlink(missing_ok=True)
         return {"ok": True, "camera": camera}
     except (ValueError, KeyError, TypeError, OverflowError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -978,6 +1325,7 @@ def cameras_delete(id: str):
     if len(remaining) == len(cameras):
         raise HTTPException(404, "Caméra absente.")
     CAMERAS_PATH.write_text(json.dumps(remaining, ensure_ascii=False, indent=2), encoding="utf-8")
+    (CAMERA_TELEGRAM_DIR / (hashlib.sha256(id.encode()).hexdigest() + ".json")).unlink(missing_ok=True)
     return {"ok": True}
 
 
@@ -1064,6 +1412,7 @@ async def select_map_camera(camera_id: str):
         ui.map_lat_var.set(f"{float(camera['latitude']):.6f}")
         ui.map_lon_var.set(f"{float(camera['longitude']):.6f}")
         ui._save_camera_location()
+        ui.telegram_camera_id = camera_id
         ui.start()
         if not ui.running:
             raise ValueError(ui.status.get())

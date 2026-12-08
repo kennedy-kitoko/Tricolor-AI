@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Simulation trafic – caméras</title>
+<style>
+:root{box-sizing:border-box;--bg:#0f1214;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;background:var(--bg);color-scheme:dark}
+body{display:flex;align-items:center;justify-content:center}
+canvas{width:100%;max-width:1450px;height:auto;display:block}
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="Simulation de trafic et d’alerte pour un véhicule immobilisé"></canvas>
+<script>
+const W=1450,H=576,dpr=Math.min(window.devicePixelRatio||1,2);
+const cv=document.getElementById('c');cv.width=W*dpr;cv.height=H*dpr;
+const ctx=cv.getContext('2d');ctx.scale(dpr,dpr);
+const D=Math.PI/180;
+const laneY=[198,260,322];
+const speeds=[105,130,155];
+const types={
+  car:{w:52,h:24},van:{w:58,h:26},truck:{w:100,h:24},bus:{w:104,h:26}
+};
+const rnd=(a,b)=>a+Math.random()*(b-a);
+function pick(l){const r=Math.random();
+  if(l===0)return r<.35?'truck':r<.55?'bus':r<.75?'van':'car';
+  return r<.12?'truck':r<.22?'bus':r<.4?'van':'car';}
+const vehicles=[];
+laneY.forEach((y,l)=>{let x=-150+rnd(0,80);
+  while(x<W+200){const t=pick(l);vehicles.push({lane:l,y,x,t,v:speeds[l],sp:speeds[l],stop:false});x+=types[t].w+rnd(110,260);}
+});
+// véhicules sombres (voie opposée, en haut)
+const dim=[{x:300,y:113,t:'car',v:-40},{x:910,y:113,t:'van',v:-40},{x:1500,y:113,t:'car',v:-40}];
+
+// caméras (cônes de détection)
+const cams=[
+  {x:632,y:83, a:170*D, h:17*D, r:820},
+  {x:688,y:260,a:0,     h:24*D, r:900},
+  {x:688,y:392,a:11*D,  h:17*D, r:800}
+];
+function inCone(c,px,py){
+  const dx=px-c.x,dy=py-c.y,d=Math.hypot(dx,dy);
+  if(d>c.r||d<4)return false;
+  let da=Math.atan2(dy,dx)-c.a;
+  da=Math.atan2(Math.sin(da),Math.cos(da));
+  return Math.abs(da)<c.h;
+}
+function drawCone(c){
+  const g=ctx.createRadialGradient(c.x,c.y,0,c.x,c.y,c.r);
+  g.addColorStop(0,'rgba(120,185,40,0.55)');
+  g.addColorStop(.55,'rgba(95,150,35,0.30)');
+  g.addColorStop(1,'rgba(80,130,30,0.06)');
+  ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(c.x,c.y);
+  ctx.arc(c.x,c.y,c.r,c.a-c.h,c.a+c.h);ctx.closePath();ctx.fill();
+}
+function rr(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
+
+function drawRoad(){
+  ctx.fillStyle='#101416';ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#202326';ctx.fillRect(0,168,W,184);
+  ctx.fillStyle='#1b1e21';ctx.fillRect(0,352,W,39);
+  ctx.fillStyle='#1a1d20';ctx.fillRect(0,58,W,110);
+  // lignes
+  ctx.strokeStyle='#8d9296';ctx.lineWidth=1.2;
+  [145,168,352,391].forEach(y=>{ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();});
+  ctx.strokeStyle='rgba(180,185,188,.55)';ctx.setLineDash([22,28]);
+  [229,291].forEach(y=>{ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();});
+  ctx.setLineDash([]);
+  // repères de la médiane
+  ctx.strokeStyle='#777c80';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,156);ctx.lineTo(W,156);ctx.stroke();
+  ctx.fillStyle='#8a8f93';for(let x=150;x<W;x+=201)ctx.fillRect(x-1,152,2,8);
+  // bretelle de sortie
+  ctx.strokeStyle='rgba(190,195,198,.7)';ctx.lineWidth=1.3;
+  ctx.beginPath();ctx.moveTo(684,396);ctx.bezierCurveTo(700,440,780,480,850,500);ctx.lineTo(1050,576);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(762,392);ctx.lineTo(1250,576);ctx.stroke();
+  // flèches de voie
+  laneY.forEach(y=>{
+    ctx.strokeStyle='#8fe02f';ctx.lineWidth=1.6;rr(605,y-13,27,27,4);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(612,y);ctx.lineTo(625,y);ctx.moveTo(620,y-5);ctx.lineTo(625,y);ctx.lineTo(620,y+5);ctx.stroke();
+  });
+}
+
+function drawVehicle(v,alpha){
+  const {w,h}=types[v.t];const x=v.x-w/2,y=v.y-h/2;
+  ctx.save();ctx.globalAlpha=alpha;
+  const dir=v.v<0?-1:1;
+  if(dir<0){ctx.translate(v.x*2,0);ctx.scale(-1,1);}
+  const light='#e9eaea',dark='#2a2c2e';
+  if(v.t==='car'||v.t==='van'){
+    ctx.fillStyle=light;rr(x,y,w,h,6);ctx.fill();
+    ctx.fillStyle=dark;
+    rr(x+w-17,y+3,7,h-6,2);ctx.fill();           // pare-brise
+    rr(x+9,y+4,6,h-8,2);ctx.fill();               // lunette
+    if(v.t==='van'){ctx.fillStyle='#d6d8d9';ctx.fillRect(x+18,y+3,w-40,h-6);}
+  }else if(v.t==='truck'){
+    ctx.fillStyle='#d3d5d6';rr(x,y,w-26,h,2);ctx.fill();
+    ctx.strokeStyle='#9a9e a1'.replace(' ','');ctx.lineWidth=1;
+    for(let i=1;i<6;i++){ctx.beginPath();ctx.moveTo(x+3,y+i*4);ctx.lineTo(x+w-30,y+i*4);ctx.stroke();}
+    ctx.fillStyle=light;rr(x+w-24,y+1,24,h-2,4);ctx.fill();
+    ctx.fillStyle=dark;rr(x+w-9,y+3,6,h-6,2);ctx.fill();
+  }else{ // bus
+    ctx.fillStyle=light;rr(x,y,w,h,5);ctx.fill();
+    ctx.fillStyle=dark;
+    rr(x+22,y+h/2-4,10,8,2);ctx.fill();rr(x+52,y+h/2-4,10,8,2);ctx.fill();
+    rr(x+w-8,y+3,5,h-6,2);ctx.fill();
+  }
+  ctx.restore();
+}
+function drawBox(v){
+  const {w,h}=types[v.t];const x=v.x-w/2-4,y=v.y-h/2-4,bw=w+8,bh=h+8,L=7;
+  ctx.strokeStyle='#a6f03a';ctx.lineWidth=1.6;ctx.beginPath();
+  [[x,y,1,1],[x+bw,y,-1,1],[x,y+bh,1,-1],[x+bw,y+bh,-1,-1]].forEach(([cx,cy,sx,sy])=>{
+    ctx.moveTo(cx+sx*L,cy);ctx.lineTo(cx,cy);ctx.lineTo(cx,cy+sy*L);});
+  ctx.stroke();
+}
+function drawPole(){
+  ctx.fillStyle='#8d9194';ctx.fillRect(651,80,14,325);
+  ctx.fillStyle='#6b6f72';rr(633,70,36,24,3);ctx.fill();         // tête haute
+  ctx.fillStyle='#d8dadb';rr(649,252,36,17,3);ctx.fill();         // caméra milieu
+  ctx.save();ctx.translate(668,388);ctx.rotate(20*D);
+  ctx.fillStyle='#e4e6e7';rr(-19,-9,38,18,3);ctx.fill();ctx.restore(); // caméra basse
+  ctx.fillStyle='#707477';rr(641,402,35,24,3);ctx.fill();         // base
+  ctx.fillStyle='#9be32f';
+  [[630,83],[687,260],[686,392]].forEach(([x,y])=>{ctx.beginPath();ctx.arc(x,y,3,0,7);ctx.fill();});
+}
+
+const clamp=x=>Math.max(0,Math.min(1,x));
+const G='#8fe02f';
+let st='normal',tS=0,inc=null;
+// scénario : trafic normal → véhicule arrêté → alerte → diagramme → reprise
+function scenario(dt){
+  tS+=dt;
+  if(st==='normal'&&tS>5){
+    const c=vehicles.find(v=>v.lane===2&&v.t==='car'&&v.x>950&&v.x<1200);
+    if(c){inc=c;c.stop=true;st='incident';tS=0;}
+  }else if(st==='incident'&&tS>6.5){st='diagram';tS=0;}
+  else if(st==='diagram'&&tS>9){inc.stop=false;st='resume';tS=0;}
+  else if(st==='resume'&&tS>7){st='normal';tS=0;inc=null;}
+}
+// suivi de véhicule : freinage derrière le véhicule arrêté
+function brake(dt){
+  for(let l=0;l<3;l++){
+    const L=vehicles.filter(v=>v.lane===l).sort((a,b)=>a.x-b.x);
+    L.forEach((v,i)=>{
+      let target=v.v;const ld=L[i+1];
+      if(ld){const gap=(ld.x-types[ld.t].w/2)-(v.x+types[v.t].w/2);
+        if(gap<160)target=Math.max(0,Math.min(target,ld.sp+(gap-26)*1.1));
+        if(gap<10)target=0;}
+      if(v.stop)target=0;
+      const a=target>v.sp?90:220;
+      v.sp+=Math.sign(target-v.sp)*Math.min(Math.abs(target-v.sp),a*dt);
+    });
+  }
+}
+function pill(x,y,w,h,txt,a){
+  ctx.save();ctx.globalAlpha=a;ctx.fillStyle='#88e030';rr(x,y,w,h,8);ctx.fill();
+  ctx.fillStyle='#10140c';ctx.font='700 22px system-ui,sans-serif';ctx.textBaseline='middle';
+  ctx.fillText(txt,x+14,y+h/2+1);ctx.restore();
+}
+function panel(x,y,w,h,lines,a,glow,bullet){
+  ctx.save();ctx.globalAlpha=a;ctx.fillStyle='#1d2124';
+  if(glow){ctx.shadowColor=G;ctx.shadowBlur=18;}
+  ctx.strokeStyle=glow?G:'rgba(140,224,47,.4)';ctx.lineWidth=glow?2:1.4;
+  rr(x,y,w,h,10);ctx.fill();ctx.stroke();ctx.shadowBlur=0;
+  ctx.fillStyle='#f2f4f2';ctx.textBaseline='middle';
+  const fs=bullet?26:22;ctx.font='600 '+fs+'px system-ui,sans-serif';
+  const lh=fs*1.3,tx=bullet?x+52:x+14,y0=y+h/2-(lines.length-1)*lh/2;
+  lines.forEach((s,i)=>ctx.fillText(s,tx,y0+i*lh));
+  if(bullet){ctx.fillStyle=G;ctx.fillRect(x+22,y+h/2-5,10,10);}
+  ctx.restore();
+}
+function drawIncident(ov){
+  const a1=st==='incident'?clamp((tS-1.2)/.4):st==='diagram'?1-ov:0;
+  const a2=st==='incident'?clamp((tS-2.2)/.4):st==='diagram'?1-ov:0;
+  if(a1>0)pill(705,420,260,40,'Véhicule immobilisé',a1);
+  if(a2>0)panel(705,468,340,72,['Alerte transmise au','système de gestion du trafic'],a2,false,false);
+}
+function bez(p0,p1,p2,p3,t){const u=1-t;
+  return[u*u*u*p0[0]+3*u*u*t*p1[0]+3*u*t*t*p2[0]+t*t*t*p3[0],u*u*u*p0[1]+3*u*u*t*p1[1]+3*u*t*t*p2[1]+t*t*t*p3[1]];}
+function drawDiagram(ov,tt){
+  if(ov<=0)return;
+  const NX=860,NY=190;
+  const pills=[['Véhicule immobilisé',270],['Circulation à contresens',288],['Débris sur la chaussée',277],['Forte congestion',220]];
+  ctx.save();
+  pills.forEach((p,i)=>{
+    const a=ov*clamp((tt-.2-i*.25)/.4),y=85+i*53;
+    ctx.globalAlpha=a;ctx.strokeStyle=G;ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(330+p[1],y+20);ctx.lineTo(640,y+20);ctx.stroke();
+    pill(330,y,p[1],40,p[0],a);
+  });
+  const la=ov*clamp((tt-1)/.4);
+  ctx.globalAlpha=la;ctx.strokeStyle=G;ctx.lineWidth=2.5;
+  ctx.beginPath();ctx.moveTo(640,105);ctx.lineTo(640,265);ctx.moveTo(640,185);ctx.lineTo(NX,NY);ctx.stroke();
+  ctx.fillStyle=G;ctx.beginPath();ctx.arc(750,187,4,0,7);ctx.fill();
+  // nœud central
+  ctx.fillStyle='#101412';ctx.lineWidth=2.5;ctx.beginPath();ctx.arc(NX,NY,15,0,7);ctx.fill();ctx.stroke();
+  ctx.fillStyle=G;[[-3,1],[4,1]].forEach(([dx,dy])=>{ctx.beginPath();ctx.arc(NX+dx,NY+dy,4.5,0,7);ctx.fill();});
+  const boxes=[[['Salle de contrôle'],120,56,true],[['Système de gestion','du trafic'],215,84,false],[['API ouverte'],340,56,false]];
+  const BX=930,paths=[];
+  boxes.forEach((b,i)=>{
+    const cy=b[1]+b[2]/2,a=ov*clamp((tt-1.6-i*.3)/.4);
+    const P=[[NX+14,NY],[NX+44,NY],[BX-34,cy],[BX-12,cy]];paths.push(P);
+    ctx.globalAlpha=a;ctx.strokeStyle=G;ctx.lineWidth=2.5;
+    ctx.beginPath();ctx.moveTo(...P[0]);ctx.bezierCurveTo(...P[1],...P[2],...P[3]);ctx.stroke();
+    ctx.fillStyle=G;ctx.beginPath();ctx.arc((P[0][0]+P[3][0])/2+4,(NY+cy)/2,4.5,0,7);ctx.fill();
+    panel(BX,b[1],440,b[2],b[0],a,b[3],true);
+  });
+  // impulsions de données
+  if(tt>2){
+    ctx.shadowColor=G;ctx.shadowBlur=12;ctx.fillStyle='#d9ff9a';
+    for(let k=0;k<3;k++){
+      const s=(tt*.55+k/3)%1;
+      ctx.globalAlpha=ov;ctx.beginPath();ctx.arc(640+(NX-640)*s,185+(NY-185)*s,4,0,7);ctx.fill();
+      paths.forEach(P=>{const q=bez(...P,s);ctx.beginPath();ctx.arc(q[0],q[1],3.5,0,7);ctx.fill();});
+    }
+  }
+  ctx.restore();
+}
+let last=performance.now();
+function frame(now){
+  const dt=Math.min((now-last)/1000,.05);last=now;
+  // mise à jour
+  scenario(dt);brake(dt);
+  const minX=[0,0,0].map((_,l)=>Math.min(...vehicles.filter(v=>v.lane===l).map(v=>v.x-types[v.t].w/2)));
+  vehicles.forEach(v=>{
+    v.x+=v.sp*dt;
+    if(v.x-types[v.t].w/2>W+60){
+      const l=v.lane;v.t=pick(l);
+      const w=types[v.t].w;v.x=minX[l]-rnd(120,260)-w/2;minX[l]=v.x-w/2;v.sp=v.v;v.stop=false;
+    }
+  });
+  dim.forEach(d=>{d.x+=d.v*dt;if(d.x<-120){d.x=W+150;}});
+
+  drawRoad();
+  dim.forEach(d=>drawVehicle(d,.35));
+  cams.forEach(drawCone);
+  vehicles.forEach(v=>drawVehicle(v,1));
+  if(st==='incident'||st==='diagram'){if(inc)drawBox(inc);}
+  else vehicles.forEach(v=>{if(v.lane===2&&cams.some(c=>inCone(c,v.x,v.y)))drawBox(v);});
+  const ov=st==='diagram'?clamp(tS/.8):st==='resume'?clamp(1-tS/.8):0;
+  if(ov>0){ctx.fillStyle='rgba(12,14,16,'+(.62*ov)+')';ctx.fillRect(0,0,W,H);}
+  drawPole();
+  drawIncident(ov);
+  drawDiagram(ov,st==='diagram'?tS:9);
+  // fondu en haut
+  const g=ctx.createLinearGradient(0,0,0,70);g.addColorStop(0,'rgba(15,18,20,1)');g.addColorStop(1,'rgba(15,18,20,0)');
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,70);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
