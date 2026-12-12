@@ -11,12 +11,13 @@
   <script src="/web/interface-portuguese.js?v=2" defer></script>
   <script src="/web/interface-language.js?v=telegram-3" defer></script>
   <script src="/web/satellite-language.js" defer></script>
-  <script src="/web/camera-alerts.js" defer></script>
+  <script src="/web/camera-alerts.js?v=camera-id" defer></script>
   <script src="/web/camera-popup.js" defer></script>
-  <script src="/web/satellite.js?v=langue-1" defer></script>
+  <script src="/web/country-context.js?v=relative-room-link" defer></script>
+  <script src="/web/satellite.js?v=camera-id" defer></script>
 </head>
 <body>
-  <header><div><strong>Traffic AI</strong><h1>Satellite · Kinshasa</h1></div><nav aria-label="Supervision"><select data-interface-language aria-label="Language"><option value="fr">Français</option><option value="en">English</option><option value="pt">Português</option></select><a href="/camera-map">Carte Folium</a><a href="/room">Salle de surveillance</a></nav></header>
+  <header><div><strong>Traffic AI</strong><h1>Satellite</h1></div><nav aria-label="Supervision"><select id="satellite-country" aria-label="Pays de supervision"><option value="">Tous les pays</option></select><select data-interface-language aria-label="Language"><option value="fr">Français</option><option value="en">English</option><option value="pt">Português</option></select><a href="/camera-map">Carte Folium</a><a href="/room">Salle de surveillance</a></nav></header>
   <main>
     <div id="map" aria-label="Carte satellite des caméras de Kinshasa"></div>
     <aside>

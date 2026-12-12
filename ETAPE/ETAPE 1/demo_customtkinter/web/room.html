@@ -13,18 +13,20 @@ label{display:grid;gap:6px;min-width:min(220px,100%)}select,button,a{font:inheri
 select,button,.actions a{background:#232e26;border:1px solid var(--line);border-radius:0;padding:8px 12px;text-decoration:none}
 button{cursor:pointer}button:disabled{opacity:.6;cursor:wait}.primary{color:#142007;background:var(--accent)}
 #message{min-height:26px;margin:10px 0;color:#ffcdbd}
-#feeds{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,410px),1fr));gap:16px}
+#feeds{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,410px),1fr));gap:16px}
+#feeds .feed{width:100%;max-width:480px}
 .feed{min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:0;background:#191f1b}
 .feed header,.feed footer{padding:12px;margin:0}.feed h2{font-size:1rem;overflow-wrap:anywhere}
 .feed img[hidden]{display:none}.feed:target,.feed.selected{border-color:var(--accent)}.feed img{width:100%;aspect-ratio:16/9;display:block;object-fit:contain;background:#080b09}
 .feed small{color:#b1bfb3}.feed footer{display:grid;gap:10px}.feed a{font-size:.9rem}
 </style>
-<header><h1>Salle de surveillance</h1><nav class="actions"><select data-interface-language aria-label="Language"><option value="fr">Français</option><option value="en">English</option><option value="pt">Português</option></select><a href="/#live">Flux en direct</a><a href="/camera-map" target="_blank" rel="noopener">Ouvrir la carte sur un autre écran ↗</a></nav></header>
+<header><h1>Salle de surveillance</h1><nav class="actions"><select data-interface-language aria-label="Language"><option value="fr">Français</option><option value="en">English</option><option value="pt">Português</option></select><a class="country-header-control" href="/camera-map" aria-label="Changer le pays sur la carte"><span>Pays de supervision</span> · <strong id="supervision-country"></strong></a><a href="/#live">Flux en direct</a><a href="/camera-map" target="_blank" rel="noopener">Ouvrir la carte sur un autre écran ↗</a></nav></header>
 <p>Une caméra enregistrée sur la carte correspond à un écran. Associe sa vidéo et son profil depuis la carte.</p>
 <p id="message" role="status"></p>
 <main id="feeds"><p id="empty">Aucune caméra enregistrée sur la carte.</p></main>
 <details style="margin-top:24px"><summary>Rapports des analyses</summary><ul id="archives"></ul></details>
 <script src="/web/interface-portuguese.js?v=2"></script>
   <script src="/web/interface-language.js?v=telegram-3"></script>
-  <script src="/web/room.js?v=interface-language-1" defer></script>
+  <script src="/web/country-context.js?v=room-link" defer></script>
+  <script src="/web/room.js?v=room-link" defer></script>
 </html>

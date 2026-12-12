@@ -8,6 +8,8 @@ import hashlib
 import json
 import mimetypes
 import os
+import sqlite3
+from datetime import datetime
 import tempfile
 import requests
 import subprocess
@@ -30,6 +32,7 @@ from traffic_api_models import AssetRenameRequest, ControlRequest, LineCountSnap
 
 from traffic_capture import CAMERA_PREFIX, VIDEO_EXTENSIONS, discover_camera_sources
 from traffic_models import AdaptiveConfig, DIRECTIONS, NO_ZONES, ZoneProfile, approach_polygons, read_interface_language, telegram_report_caption
+from traffic_models import CameraRepository, ReportRepository, camera_country_at
 from app_modern import ModernDemo
 from traffic_analyses import AnalysisRegistry, AnalysisRequest
 
@@ -45,6 +48,8 @@ CAMERA_TELEGRAM_DIR = Path(os.environ.setdefault(
     "TRICOLOR_CAMERA_TELEGRAM_DIR", str(CONFIG_PATH.parent / "camera-telegram")
 ))
 IS_WORKER = os.environ.get("TRICOLOR_ANALYSIS_WORKER") == "1"
+os.environ.setdefault("TRICOLOR_JOURNAL_PATH", str(EXPORT_DIR / "traffic-journal.sqlite3"))
+camera_repository = CameraRepository(Path(os.environ["TRICOLOR_JOURNAL_PATH"]), CAMERAS_PATH)
 MAP_LIVE_DIR = Path(os.environ.get("TRICOLOR_MAP_LIVE_DIR", "/tmp/tricolor-map"))
 analyses = AnalysisRegistry(Path(__file__).resolve(), CONFIG_PATH, EXPORT_DIR)
 PRIVATE_ZONE_DIR = CONFIG_PATH.parent / "zone_overrides" if IS_WORKER else ZONE_DIR
@@ -136,6 +141,7 @@ def current_profile() -> dict[str, Any]:
         "count_line_directions": ui.count_line_directions,
         "count_line_classes": {name: sorted(values) for name, values in ui.count_line_classes.items() if name in ui.count_lines},
         "wrong_way_lines": sorted(ui.wrong_way_lines),
+        "illegal_movements": sorted(ui.illegal_movements),
         "speed_calibration": ui.speed_calibration or None,
     }
 
@@ -643,6 +649,276 @@ async def event_snapshot(event_key: str):
     if data is None:
         raise HTTPException(404, "Image de l’événement indisponible.")
     return StreamingResponse(iter([data]), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+def journal_connection():
+    path = Path(os.environ["TRICOLOR_JOURNAL_PATH"])
+    if not path.is_file():
+        return None
+    connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def require_local_history(request: Request):
+    if request.url.hostname not in {"localhost", "127.0.0.1", "::1"} or any(
+        header in request.headers for header in ("forwarded", "x-forwarded-for", "x-forwarded-host")
+    ):
+        raise HTTPException(403, "Ouvrez l’historique depuis Traffic AI en local.")
+
+
+@app.get("/history")
+def history_page(request: Request):
+    require_local_history(request)
+    return FileResponse(ROOT / "web" / "history.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/history")
+def history_sessions(request: Request):
+    require_local_history(request)
+    cameras = {camera["id"]: camera for camera in camera_repository.list()}
+    connection = journal_connection()
+    if connection is None:
+        return []
+    try:
+        countries = {}
+        if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_countries'").fetchone():
+            countries = dict(connection.execute("SELECT session_id, country FROM session_countries"))
+        return [{**row,
+                 "country": countries.get(row["id"]) or cameras.get(row["camera_id"], {}).get("country"),
+                 "camera_name": cameras.get(row["camera_id"], {}).get("name")}
+                for row in connection.execute("SELECT * FROM sessions ORDER BY started_at DESC LIMIT 1000")]
+    finally:
+        connection.close()
+
+
+HISTORY_ALERT_TYPES = {
+    "APPROCHE ZONE INTERDITE": "Approche d’une zone interdite",
+    "ATTENTE MAXIMALE ATTEINTE": "Attente maximale atteinte",
+    "VEHICULE IMMOBILE": "Véhicule immobilisé",
+    "ZONE INTERDITE": "Zone interdite",
+    "SENS INVERSE": "Contresens",
+    "MOUVEMENT INTERDIT": "Mouvement interdit",
+    "capacity-frame": "Seuil de congestion atteint",
+    "capacity-zone": "Zone nommée saturée",
+    "capacity-parking": "Parking complet",
+    "RALENTISSEMENT PERSISTANT": "Ralentissement persistant",
+}
+
+
+
+
+@app.get("/api/history/vehicle-calendar")
+def history_vehicle_calendar(request: Request, camera: str = "", country: str = ""):
+    require_local_history(request)
+    connection = journal_connection()
+    if connection is None:
+        return []
+    try:
+        rows = connection.execute("""
+            SELECT s.id AS session_id, s.camera_id, substr(e.processed_at_utc, 1, 13) AS hour,
+                   json_extract(e.payload_json, '$.class') AS category, count(*) AS count
+            FROM events e JOIN sessions s ON s.id = e.session_id
+            WHERE e.kind = 'vehicle_detection' AND s.source = 'live'
+              AND (? = '' OR coalesce(nullif(s.camera_id, ''), s.location) = ?)
+            GROUP BY s.id, hour, category ORDER BY hour, category
+        """, (camera, camera))
+        snapshots = {}
+        if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_countries'").fetchone():
+            snapshots = dict(connection.execute("SELECT session_id, country FROM session_countries"))
+        camera_countries = {item["id"]: item.get("country") for item in camera_repository.list()} if country else {}
+        return [{"hour": row["hour"], "category": row["category"], "count": row["count"]} for row in rows
+                if not country or country == (snapshots.get(row["session_id"]) or camera_countries.get(row["camera_id"]) or "unknown")]
+    finally:
+        connection.close()
+
+
+@app.get("/api/history/{session_id}")
+def history_session(request: Request, session_id: str, scope: str = "", category: str = "",
+                    kind: str = "", alert_type: str = "", telegram: str = "", start: float | None = None, end: float | None = None,
+                    offset: int = Query(0, ge=0), bucket: int = Query(60, ge=1, le=3600)):
+    require_local_history(request)
+    connection = journal_connection()
+    if connection is None:
+        raise HTTPException(404, "Aucune analyse enregistrée.")
+    try:
+        session = connection.execute("SELECT * FROM sessions WHERE id=?", (session_id,)).fetchone()
+        if session is None:
+            raise HTTPException(404, "Analyse introuvable.")
+        session = dict(session)
+        attempts = {}
+        if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='telegram_attempts'").fetchone():
+            for row in connection.execute(
+                "SELECT event_key, attempted_at, status, error FROM telegram_attempts WHERE session_id=? ORDER BY id",
+                (session_id,),
+            ):
+                attempt = dict(row)
+                attempts.setdefault(attempt.pop("event_key"), []).append(attempt)
+        scopes, categories, types = set(), set(), set()
+        alert_types = dict(HISTORY_ALERT_TYPES)
+        report_url = None
+        lines, zones, periods, alerts, profiles = {}, {}, {}, {}, set()
+        events, total, crossings, visits, total_alerts = [], 0, 0, 0, 0
+        chart_crossings, chart_zones, chart_movements = [], [], []
+        chart_detections = []
+        last_crossing = {}
+        chart_end = 1
+        for row in connection.execute("SELECT * FROM events WHERE session_id=? ORDER BY frame, rowid", (session_id,)):
+            event = dict(row)
+            payload = json.loads(event.pop("payload_json"))
+            name = payload.get("line") or payload.get("zone") or ""
+            label = payload.get("class") or ""
+            event_type = event["kind"]
+            if event_type == "report" and payload.get("file"):
+                path = Path(payload["file"]).resolve()
+                if path.parent == (EXPORT_DIR / "rapports").resolve():
+                    report_url = f"/api/reports/{quote(path.name)}/content"
+                elif path.parent.name == "rapports" and path.parent.parent.parent == (EXPORT_DIR / "analyses").resolve():
+                    report_url = f"/api/analysis-archives/{quote(path.parent.parent.name)}/{quote(path.name)}"
+            alert_code = payload.get("type") or "Alerte" if event_type == "alert" else ""
+            delivery = []
+            if alert_code:
+                alert_types.setdefault(alert_code, alert_code)
+                delivery = attempts.get(payload.get("event_key"), [])
+            delivery_status = delivery[-1]["status"] if delivery else "unrecorded"
+            if name:
+                scopes.add(name)
+            if label:
+                categories.add(label)
+            types.add(event_type)
+            seconds = event["video_seconds"]
+            if seconds is None:
+                seconds = max(0, (datetime.fromisoformat(event["processed_at_utc"]) -
+                                  datetime.fromisoformat(session["started_at"])).total_seconds())
+            chart_end = max(chart_end, int(seconds) + 1)
+            track = payload.get("track_id")
+            direction = payload.get("direction")
+            if event_type == "vehicle_detection":
+                chart_detections.append({"t": seconds, "cls": label, "id": track})
+            if event_type == "line_crossing" and name and direction in ("in", "out"):
+                chart_crossings.append({"t": seconds, "line": name, "dir": direction.upper(),
+                                        "cls": label, "id": track})
+                if track is not None:
+                    key = (event["profile_version"], track)
+                    previous = last_crossing.get(key)
+                    if previous and previous["line"] != name and previous["t"] < seconds:
+                        chart_movements.append({"t": seconds, "from": previous["line"], "to": name,
+                                                "cls": label, "id": track, "dur": seconds - previous["t"]})
+                    last_crossing[key] = chart_crossings[-1]
+            elif event_type in ("zone_entry", "zone_exit") and name:
+                chart_zones.append({"t": seconds, "zone": name, "cls": label, "id": track,
+                                    "type": "enter" if event_type == "zone_entry" else "exit"})
+            if ((scope and scope != name) or (category and category != label) or
+                (kind and kind != event_type) or (alert_type and alert_type != alert_code) or
+                (telegram and (not alert_code or telegram != delivery_status)) or
+                (start is not None and seconds < start) or
+                (end is not None and seconds > end)):
+                continue
+            total += 1
+            profiles.add(event["profile_version"])
+            if event_type == "line_crossing":
+                crossings += 1
+                direction = payload.get("direction", "")
+                if direction in ("in", "out"):
+                    line = lines.setdefault(name, {"in": 0, "out": 0, "classes": {}})
+                    line[direction] += 1
+                    counts = line["classes"].setdefault(label or "Inconnue", {"in": 0, "out": 0})
+                    counts[direction] += 1
+                    period = periods.setdefault(int(seconds // bucket) * bucket, {"in": 0, "out": 0})
+                    period[direction] += 1
+            elif event_type in {"zone_entry", "zone_exit", "zone_track_lost"}:
+                zone = zones.setdefault(name, {"entries": 0, "exits": 0, "lost": 0, "duration_sum": 0, "duration_max": 0})
+                if event_type == "zone_exit":
+                    visits += 1
+                    zone["exits"] += 1
+                    duration = float(payload.get("seconds") or 0)
+                    zone["duration_sum"] += duration
+                    zone["duration_max"] = max(zone["duration_max"], duration)
+                else:
+                    zone["entries" if event_type == "zone_entry" else "lost"] += 1
+            elif event_type == "alert":
+                total_alerts += 1
+                title = alert_types[alert_code]
+                alerts[title] = alerts.get(title, 0) + 1
+            if offset < total <= offset + 80:
+                event["payload"] = payload
+                event["elapsed_seconds"] = seconds
+                if alert_code:
+                    event["alert_label"] = alert_types[alert_code]
+                    event["telegram_attempts"] = delivery
+                events.append(event)
+        versions = {}
+        for version in profiles:
+            row = connection.execute("SELECT geometry_json FROM profiles WHERE version=?", (version,)).fetchone()
+            if row:
+                versions[version] = json.loads(row[0])
+        return {"session": session, "report_url": report_url, "total": total, "crossings": crossings, "visits": visits,
+                "total_alerts": total_alerts, "alert_types": alert_types, "lines": lines, "zones": zones, "periods": periods,
+                "alerts": alerts, "profiles": versions, "events": events,
+                "charts": {"range": [0, chart_end], "crossings": chart_crossings,
+                           "zoneEvents": chart_zones, "movements": chart_movements,
+                           "detections": chart_detections},
+                "filters": {"scopes": sorted(scopes), "classes": sorted(categories), "kinds": sorted(types)}}
+    finally:
+        connection.close()
+
+
+@app.get("/api/history/{session_id}/evidence/{event_id}/{media}")
+def history_evidence(request: Request, session_id: str, event_id: str, media: str):
+    require_local_history(request)
+    connection = journal_connection()
+    if connection is None:
+        raise HTTPException(404, "Preuve indisponible.")
+    try:
+        row = connection.execute("""SELECT events.payload_json, sessions.camera_id, sessions.source FROM events
+            JOIN sessions ON sessions.id=events.session_id WHERE events.id=? AND events.session_id=?""",
+            (event_id, session_id)).fetchone()
+    finally:
+        connection.close()
+    if row is None or media not in {"image", "video"}:
+        raise HTTPException(404, "Preuve indisponible.")
+    payload = json.loads(row["payload_json"])
+    image = payload.get("image_file")
+    video = payload.get("video_file") or (Path(image).with_suffix(".mp4").name if image else None)
+    name = image if media == "image" else video
+    allowed = {".jpg", ".jpeg"} if media == "image" else {".mp4"}
+    if not name or Path(name).name != name or Path(name).suffix.lower() not in allowed:
+        raise HTTPException(404, "Preuve indisponible.")
+    export = EXPORT_DIR.resolve()
+    directories = [export / "alertes"]
+    if row["camera_id"]:
+        directories.append(export / "analyses" / ("camera-" + row["camera_id"]) / "alertes")
+    else:
+        directories.extend((export / "analyses").glob("*/alertes"))
+    for directory in directories:
+        path = (directory / name).resolve()
+        if path.is_relative_to(export) and path.parent == directory.resolve() and path.is_file():
+            return FileResponse(path, media_type="video/mp4" if media == "video" else "image/jpeg",
+                                headers={"Cache-Control": "private, no-store"})
+    raise HTTPException(404, "Preuve indisponible ou clip en cours de préparation.")
+
+
+@app.post("/api/history/{session_id}/review/{event_id}")
+def history_review(request: Request, session_id: str, event_id: str, body: dict[str, Any]):
+    require_local_history(request)
+    status = body.get("status")
+    if status not in ("pending", "confirmed", "dismissed"):
+        raise HTTPException(400, "Statut de vérification invalide.")
+    path = Path(os.environ["TRICOLOR_JOURNAL_PATH"])
+    if not path.is_file():
+        raise HTTPException(404, "Alerte introuvable.")
+    connection = sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True, timeout=2)
+    try:
+        with connection:
+            result = connection.execute("""UPDATE events SET review_status=?
+                WHERE session_id=? AND id=? AND kind='alert'""", (status, session_id, event_id))
+            if result.rowcount != 1:
+                raise HTTPException(404, "Alerte introuvable.")
+    finally:
+        connection.close()
+    return {"status": status}
+
+
 
 
 @app.get("/api/evidence/{filename}")
@@ -1188,13 +1464,8 @@ async def delete_asset(kind: str, filename: str):
 
 
 @app.get("/api/cameras")
-def cameras_read():
-    try:
-        cameras = json.loads(CAMERAS_PATH.read_text(encoding="utf-8"))
-        if not isinstance(cameras, list):
-            cameras = []
-    except (OSError, json.JSONDecodeError):
-        cameras = []
+def cameras_read(country: str = ""):
+    cameras = camera_repository.list(country)
     for camera in cameras:
         key = hashlib.sha256(str(camera["id"]).encode()).hexdigest()
         camera["telegram_configured"] = (CAMERA_TELEGRAM_DIR / (key + ".json")).is_file()
@@ -1267,13 +1538,12 @@ async def cameras_write(item: dict[str, Any], request: Request):
                 raise ValueError("Jeton du bot Telegram invalide.")
             if not re.fullmatch(r"-?[0-9]{1,20}|@[A-Za-z0-9_]{5,32}", chat_id):
                 raise ValueError("Identifiant du chat Telegram invalide.")
-        CAMERAS_PATH.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            cameras = json.loads(CAMERAS_PATH.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            cameras = []
+        cameras = camera_repository.list()
         camera = {"id": camera_id, "name": name, "source": source, "latitude": latitude, "longitude": longitude, "place": str(item.get("place", "")).strip()[:160]}
         previous = next((entry for entry in cameras if str(entry.get("id")) == camera_id), {})
+        camera["country"] = item.get("country", previous.get("country")) or camera_country_at(
+            ROOT / "web" / "country-boundaries.geojson", latitude, longitude
+        )
         raw_threshold = item.get("camera_vehicle_threshold")
         if raw_threshold in (None, ""):
             raw_threshold = previous.get("camera_vehicle_threshold")
@@ -1282,7 +1552,6 @@ async def cameras_write(item: dict[str, Any], request: Request):
             if not 1 <= threshold <= 10000 or float(raw_threshold) != threshold:
                 raise ValueError("Le seuil de congestion doit être un entier de 1 à 10 000 véhicules.")
             camera["camera_vehicle_threshold"] = threshold
-        cameras = [entry for entry in cameras if str(entry.get("id")) != camera_id]
         profile_name = str(item.get("profile") or "").strip()
         if profile_name:
             if profile_name != NO_ZONES:
@@ -1290,10 +1559,7 @@ async def cameras_write(item: dict[str, Any], request: Request):
                     raise ValueError("Associez une source avant de choisir son profil de zones.")
                 camera_profile_path(profile_name)
             camera["profile"] = profile_name
-        cameras.append(camera)
-        temp = CAMERAS_PATH.with_suffix(".tmp")
-        temp.write_text(json.dumps(cameras, ensure_ascii=False, indent=2), encoding="utf-8")
-        temp.replace(CAMERAS_PATH)
+        camera_repository.save(camera)
         if telegram_mode in {"custom", "reuse"}:
             CAMERA_TELEGRAM_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=CAMERA_TELEGRAM_DIR, delete=False) as secret:
@@ -1317,14 +1583,8 @@ def cameras_delete(id: str):
         raise HTTPException(409, "Terminez l’écran de cette caméra dans la salle avant de la supprimer.")
     if not id or len(id) > 64 or any(not (char.isalnum() or char in "-_") for char in id):
         raise HTTPException(400, "Identifiant caméra invalide.")
-    try:
-        cameras = json.loads(CAMERAS_PATH.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        cameras = []
-    remaining = [item for item in cameras if str(item.get("id")) != id]
-    if len(remaining) == len(cameras):
+    if not camera_repository.delete(id):
         raise HTTPException(404, "Caméra absente.")
-    CAMERAS_PATH.write_text(json.dumps(remaining, ensure_ascii=False, indent=2), encoding="utf-8")
     (CAMERA_TELEGRAM_DIR / (hashlib.sha256(id.encode()).hexdigest() + ".json")).unlink(missing_ok=True)
     return {"ok": True}
 
@@ -1351,10 +1611,7 @@ async def select_map_camera(camera_id: str):
             return await asyncio.to_thread(on_ui_thread, active_selection)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-    try:
-        cameras = json.loads(CAMERAS_PATH.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        cameras = []
+    cameras = camera_repository.list()
     camera = next((item for item in cameras if str(item.get("id")) == camera_id), None)
     if camera is None:
         raise HTTPException(404, "Caméra absente de la carte.")
@@ -1463,9 +1720,11 @@ def read_processing_report(filename: str):
     if path.parent != report_dir or not path.is_file():
         raise HTTPException(404, "Rapport introuvable.")
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        return ReportRepository(Path(os.environ["TRICOLOR_JOURNAL_PATH"])).read(path)
+    except (OSError, ValueError) as exc:
         raise HTTPException(422, "Le rapport JSON est illisible.") from exc
+    except sqlite3.Error as exc:
+        raise HTTPException(503, "La base SQLite des rapports est indisponible.") from exc
 
 
 @app.delete("/api/reports/{filename}")
@@ -1478,6 +1737,7 @@ def delete_processing_report(filename: str):
         raise HTTPException(404, "Rapport introuvable.")
     path.unlink()
     path.with_suffix(".md").unlink(missing_ok=True)
+    ReportRepository(Path(os.environ["TRICOLOR_JOURNAL_PATH"])).delete(path)
     return {"ok": True}
 
 
@@ -1658,6 +1918,16 @@ async def close_analysis(analysis_id: str):
 @app.get("/api/analysis-archives")
 def analysis_archives():
     reports = (EXPORT_DIR / "analyses").glob("*/rapports/*.json")
+    session_by_report = {}
+    connection = journal_connection()
+    if connection is not None:
+        try:
+            session_by_report = dict(connection.execute("""
+                SELECT json_extract(payload_json, '$.file'), session_id
+                FROM events WHERE kind='report' ORDER BY processed_at_utc
+            """))
+        finally:
+            connection.close()
     items = []
     for path in reports:
         try:
@@ -1668,6 +1938,7 @@ def analysis_archives():
                 "profile": report.get("zone_profile"),
                 "completed_at": report.get("completed_at"),
                 "frames": report.get("processed_frames", 0),
+                "session_id": session_by_report.get(str(path)),
                 "url": f"/api/analysis-archives/{quote(path.parent.parent.name)}/{quote(path.name)}",
             })
         except (OSError, ValueError):
@@ -1681,7 +1952,12 @@ def analysis_archive(archive_id: str, filename: str):
     path = (directory / archive_id / "rapports" / filename).resolve()
     if not path.is_relative_to(directory) or path.parent.name != "rapports" or path.suffix != ".json" or not path.is_file():
         raise HTTPException(404, "Rapport introuvable.")
-    return FileResponse(path, media_type="application/json")
+    try:
+        return ReportRepository(Path(os.environ["TRICOLOR_JOURNAL_PATH"])).read(path)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(422, "Le rapport JSON est illisible.") from exc
+    except sqlite3.Error as exc:
+        raise HTTPException(503, "La base SQLite des rapports est indisponible.") from exc
 
 
 def refresh_analysis_camera(item, camera: dict) -> None:
@@ -1748,16 +2024,14 @@ async def analysis_api(analysis_id: str, path: str, request: Request):
         try:
             result = await asyncio.to_thread(lambda: upstream.content)
             if upstream.ok and (camera_threshold is not None or camera_profile is not None):
-                cameras = cameras_read()["cameras"]
+                cameras = camera_repository.list()
                 camera = next((entry for entry in cameras if entry.get("id") == item.camera_id), None)
                 if camera is not None:
                     if camera_threshold is not None:
                         camera["camera_vehicle_threshold"] = int(camera_threshold)
                     if camera_profile is not None:
                         camera["profile"] = camera_profile
-                    temp = CAMERAS_PATH.with_suffix(".capacity.tmp")
-                    temp.write_text(json.dumps(cameras, ensure_ascii=False, indent=2), encoding="utf-8")
-                    temp.replace(CAMERAS_PATH)
+                    camera_repository.save(camera)
             return Response(result, upstream.status_code, headers=headers)
         finally:
             upstream.close()

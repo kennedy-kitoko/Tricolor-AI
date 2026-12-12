@@ -79,6 +79,7 @@ class AnalysisRegistry:
             **os.environ,
             "TRICOLOR_ANALYSIS_WORKER": "1",
             "TRICOLOR_ANALYSIS_CAMERA_ID": spec.camera_id or "",
+            "TRICOLOR_ANALYSIS_COUNTRY": (camera or {}).get("country") or "",
             "TRICOLOR_API_PORT": str(port),
             "TRICOLOR_CONFIG": str(worker_config),
             "TRICOLOR_MAP_LIVE_DIR": str(map_dir),

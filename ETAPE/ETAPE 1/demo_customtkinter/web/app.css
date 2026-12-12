@@ -14,7 +14,8 @@ body{font-size:16px}
 .chip{font-size:12px}
 .metric-pill,.status-pill{font-size:12px}
 .empty-state{font-size:14px}
-#language-select{width:auto;min-width:100px;padding:7px 9px;border:1px solid var(--line);border-radius:0;background:#111813;color:var(--text)}
+#language-select,.health .country-header-control{width:auto;min-width:100px;padding:7px 9px;border:1px solid var(--line);border-radius:0;background:#111813;color:var(--text)}
+.health .country-header-control:hover,.health .country-header-control:focus-visible{border-color:var(--green)}
 body[data-accent="red"]{--green:#ff2838;--green2:#ff5360}
 body[data-accent="violet"]{--green:#b33cff;--green2:#d079ff}
 body[data-accent="yellow"]{--green:#ffd400;--green2:#ffe65c}

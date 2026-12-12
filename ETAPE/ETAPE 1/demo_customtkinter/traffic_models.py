@@ -4,12 +4,129 @@ from __future__ import annotations
 from pathlib import Path
 
 import math
+import json
+import sqlite3
+from contextlib import contextmanager
+from functools import lru_cache
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 DIRECTIONS = ("N", "S", "E", "O")
 NO_ZONES = "Sans zones"
+
+AFRICAN_COUNTRY_CODES = dict(pair.split(":") for pair in (
+    "DZA:DZ AGO:AO BEN:BJ BWA:BW BFA:BF BDI:BI CMR:CM CPV:CV CAF:CF TCD:TD "
+    "COM:KM COG:CG COD:CD DJI:DJ EGY:EG GNQ:GQ ERI:ER SWZ:SZ ETH:ET GAB:GA "
+    "GMB:GM GHA:GH GIN:GN GNB:GW CIV:CI KEN:KE LSO:LS LBR:LR LBY:LY MDG:MG "
+    "MWI:MW MLI:ML MRT:MR MUS:MU MAR:MA MOZ:MZ NAM:NA NER:NE NGA:NG RWA:RW "
+    "STP:ST SEN:SN SYC:SC SLE:SL SOM:SO ZAF:ZA SSD:SS SDN:SD TZA:TZ TGO:TG "
+    "TUN:TN UGA:UG ZMB:ZM ZWE:ZW"
+).split())
+
+
+@lru_cache(maxsize=1)
+def country_boundaries(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))["features"]
+
+
+def point_in_ring(longitude: float, latitude: float, ring) -> bool:
+    inside = False
+    for (x1, y1), (x2, y2) in zip(ring, ring[1:]):
+        if (y1 > latitude) != (y2 > latitude):
+            if longitude < (x2 - x1) * (latitude - y1) / (y2 - y1) + x1:
+                inside = not inside
+    return inside
+
+
+def camera_country_at(path: Path, latitude: float, longitude: float) -> str | None:
+    if not path.is_file():
+        return None
+    for feature in country_boundaries(path):
+        code = AFRICAN_COUNTRY_CODES.get(feature["id"])
+        if not code:
+            continue
+        geometry = feature["geometry"]
+        polygons = [geometry["coordinates"]] if geometry["type"] == "Polygon" else geometry["coordinates"]
+        for exterior, *holes in polygons:
+            if point_in_ring(longitude, latitude, exterior) and not any(
+                point_in_ring(longitude, latitude, hole) for hole in holes
+            ):
+                return code
+    return None
+
+
+class CameraRecord(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    name: str = Field(min_length=1, max_length=80)
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
+
+
+class CameraRepository:
+    """Catalogue SQLite, avec import transactionnel du catalogue JSON existant."""
+
+    def __init__(self, database: Path, legacy: Path):
+        self.database = database
+        self.legacy = legacy
+
+    @contextmanager
+    def connection(self):
+        self.database.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(self.database, timeout=10)
+        try:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                connection.execute("""CREATE TABLE IF NOT EXISTS cameras (
+                    id TEXT PRIMARY KEY, country TEXT, record_json TEXT NOT NULL)""")
+                connection.execute("CREATE INDEX IF NOT EXISTS camera_country ON cameras(country)")
+                connection.execute("CREATE TABLE IF NOT EXISTS catalog_migrations (name TEXT PRIMARY KEY)")
+                imported = connection.execute(
+                    "SELECT 1 FROM catalog_migrations WHERE name='cameras-json-v1'"
+                ).fetchone()
+                if not imported:
+                    if self.legacy.is_file():
+                        for row in json.loads(self.legacy.read_text(encoding="utf-8")):
+                            self.write(connection, CameraRecord.model_validate(row))
+                    connection.execute("INSERT INTO catalog_migrations VALUES ('cameras-json-v1')")
+                assigned = connection.execute(
+                    "SELECT 1 FROM catalog_migrations WHERE name='kinshasa-libreville-v1'"
+                ).fetchone()
+                if not assigned:
+                    rows = connection.execute("SELECT record_json FROM cameras WHERE country IS NULL").fetchall()
+                    for (record,) in rows:
+                        camera = CameraRecord.model_validate_json(record)
+                        if -4.36 <= camera.latitude <= -4.32 and 15.25 <= camera.longitude <= 15.33:
+                            camera.country = "CD"
+                        elif camera.id == "cam-1796987577855":
+                            camera.country = "GA"
+                        if camera.country:
+                            self.write(connection, camera)
+                    connection.execute("INSERT INTO catalog_migrations VALUES ('kinshasa-libreville-v1')")
+                yield connection
+        finally:
+            connection.close()
+
+    @staticmethod
+    def write(connection, camera: CameraRecord):
+        connection.execute("""INSERT INTO cameras VALUES (?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET country=excluded.country, record_json=excluded.record_json""",
+            (camera.id, camera.country, camera.model_dump_json(exclude_none=True)))
+
+    def list(self, country: str = ""):
+        with self.connection() as connection:
+            return [json.loads(row[0]) for row in connection.execute(
+                "SELECT record_json FROM cameras WHERE ?='' OR country=? ORDER BY rowid", (country, country))]
+
+    def save(self, record: dict):
+        with self.connection() as connection:
+            self.write(connection, CameraRecord.model_validate(record))
+
+    def delete(self, camera_id: str):
+        with self.connection() as connection:
+            return bool(connection.execute("DELETE FROM cameras WHERE id=?", (camera_id,)).rowcount)
 
 
 class ZoneMetrics(BaseModel):
@@ -89,6 +206,7 @@ class ZoneProfile(BaseModel):
     count_line_directions: dict[str, Literal["in", "out"]] = Field(default_factory=dict)
     count_line_classes: dict[str, set[Literal["car", "truck", "motorcycle", "person", "bus"]]] = Field(default_factory=dict)
     wrong_way_lines: set[str] = Field(default_factory=set)
+    illegal_movements: list[tuple[str, str]] = Field(default_factory=list)
     speed_calibration: SpeedCalibration | None = None
     source_name: str | None = Field(default=None, max_length=240)
 
@@ -128,6 +246,9 @@ class ZoneProfile(BaseModel):
             raise ValueError("Le sens attendu référence une ligne absente du profil.")
         if set(self.count_line_classes) - set(self.count_lines):
             raise ValueError("Le filtre de classes référence une ligne absente.")
+        if any(start == end or start not in self.count_lines or end not in self.count_lines
+               for start, end in self.illegal_movements):
+            raise ValueError("Un mouvement interdit doit relier deux lignes existantes et distinctes.")
         if self.wrong_way_lines - set(self.count_lines):
             raise ValueError("L’alerte de sens inverse référence une ligne absente du profil.")
         if any(not name.strip() or not math.isfinite(seconds) or seconds <= 0
@@ -221,6 +342,50 @@ class ZoneWaitAlert(BaseModel):
         return seconds >= threshold_s
 
 
+class ReportRepository:
+    """Stocke le rapport complet dans le journal SQLite partagé."""
+
+    def __init__(self, database: Path):
+        self.database = database
+
+    @contextmanager
+    def connection(self):
+        self.database.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(self.database, timeout=5)
+        try:
+            with connection:
+                connection.execute("""CREATE TABLE IF NOT EXISTS processing_reports (
+                    report_path TEXT PRIMARY KEY, session_id TEXT,
+                    payload_json TEXT NOT NULL CHECK(json_valid(payload_json)))""")
+                yield connection
+        finally:
+            connection.close()
+
+    def save(self, path: Path, payload: str, session_id: str | None = None):
+        with self.connection() as connection:
+            connection.execute("INSERT OR IGNORE INTO processing_reports VALUES (?, ?, ?)",
+                               (path.resolve().as_posix(), session_id, payload))
+
+    def read(self, path: Path) -> dict:
+        key = path.resolve().as_posix()
+        with self.connection() as connection:
+            row = connection.execute(
+                "SELECT payload_json FROM processing_reports WHERE report_path=?", (key,)
+            ).fetchone()
+        if row is None:
+            payload = path.read_text(encoding="utf-8")
+            if not isinstance(json.loads(payload), dict):
+                raise ValueError("Le rapport doit contenir un objet JSON.")
+            self.save(path, payload)
+            return self.read(path)
+        return json.loads(row[0])
+
+    def delete(self, path: Path):
+        with self.connection() as connection:
+            connection.execute("DELETE FROM processing_reports WHERE report_path=?",
+                               (path.resolve().as_posix(),))
+
+
 class ProcessingReport(BaseModel):
     """Versioned, validated report for one completed video analysis."""
 
@@ -235,6 +400,7 @@ class ProcessingReport(BaseModel):
     processed_frames: int = Field(ge=0)
     camera_metrics: dict[str, Any]
     class_detection_frames: dict[str, int]
+    class_detection_minutes: dict[int, dict[str, int]] = Field(default_factory=dict)
     line_passages: list[LinePassage] | None = None
     lines: dict[str, dict[str, Any]]
     zones: list[dict[str, Any]]

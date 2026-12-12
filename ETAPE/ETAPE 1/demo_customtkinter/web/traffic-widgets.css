@@ -1,0 +1,38 @@
+/* traffic-widgets.css — thème sombre, variables personnalisables */
+.tw-dash, .tw-bar, .tw-card {
+  --tw-bg: #2c353b; --tw-bg2: #232b30; --tw-tx: #e8edf0; --tw-mu: #9aa5ac; --tw-ac: #4aa3f0; --tw-ok: #8fe02f;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+.tw-bar { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 10px 12px; margin-bottom: 12px; background: var(--tw-bg2); border: 1px solid rgba(255,255,255,.08); border-radius: 8px; color: var(--tw-tx); }
+.tw-g { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.tw-l { font-size: 11px; color: var(--tw-mu); text-transform: uppercase; letter-spacing: .4px; margin-right: 2px; }
+.tw-v { font-size: 11px; color: var(--tw-mu); min-width: 70px; }
+.tw-chip { background: #374148; color: var(--tw-tx); border: 1px solid rgba(255,255,255,.12); border-radius: 6px; padding: 4px 9px; font: 600 12px/1.2 inherit; cursor: pointer; }
+.tw-chip.on { background: var(--tw-ok); color: #10140c; border-color: var(--tw-ok); }
+.tw-bar select, .tw-bar input[type=range] { background: #374148; color: var(--tw-tx); border: 1px solid rgba(255,255,255,.12); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
+.tw-bar input[type=range] { width: 110px; padding: 0; accent-color: var(--tw-ok); }
+
+.tw-dash { display: grid; grid-template-columns: repeat(12, 1fr); gap: 12px; }
+.tw-s4 { grid-column: span 4; } .tw-s8 { grid-column: span 8; } .tw-s12 { grid-column: span 12; }
+@media (max-width: 1000px) { .tw-s4, .tw-s8 { grid-column: span 12; } }
+
+.tw-card { position: relative; background: var(--tw-bg); color: var(--tw-tx); border-radius: 6px; padding: 12px 14px 8px; box-shadow: 0 1px 3px rgba(0,0,0,.35); min-width: 0; }
+.tw-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.tw-title { font-weight: 700; font-size: 15px; line-height: 1.2; letter-spacing: .2px; text-transform: uppercase; word-break: break-word; }
+.tw-menu { color: #aab3b9; font-size: 18px; line-height: 1; cursor: default; user-select: none; }
+.tw-sub { font-size: 10.5px; color: var(--tw-mu); margin-top: 3px; }
+.tw-body { position: relative; margin-top: 4px; }
+.tw-svg { width: 100%; height: auto; display: block; overflow: visible; }
+.tw-kpi { position: absolute; left: 0; top: 2px; z-index: 1; }
+.tw-kpi small { display: block; font-size: 11px; color: #aeb7bd; }
+.tw-kpi b { font-size: 34px; line-height: 1.1; font-weight: 800; color: #fff; }
+.tw-range { position: absolute; right: 0; top: 4px; text-align: right; font-size: 11px; color: #cfd6da; line-height: 1.5; z-index: 1; }
+.tw-foot { display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; color: var(--tw-mu); min-height: 16px; margin-top: 2px; }
+.tw-brand { opacity: .6; display: inline-flex; }
+.tw-grid { stroke: rgba(255,255,255,.09); stroke-width: 1; }
+.tw-ax { fill: #aab3b9; font-size: 10px; }
+.tw-axt { fill: var(--tw-ac); font-size: 10.5px; }
+.tw-leg { fill: #cfd6da; font-size: 10.5px; }
+.tw-lab { font-size: 11px; font-weight: 600; }
+.tw-big { fill: #fff; font-size: 30px; font-weight: 800; }
+.tw-tip { position: absolute; display: none; pointer-events: none; background: #151a1e; border: 1px solid rgba(255,255,255,.18); border-radius: 6px; padding: 6px 9px; font-size: 11px; line-height: 1.5; white-space: nowrap; z-index: 5; }

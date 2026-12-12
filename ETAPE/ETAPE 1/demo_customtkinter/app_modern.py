@@ -794,7 +794,7 @@ class ModernDemo(Demo):
 
     def map_capacity_evidence(self, vehicles: int, threshold: int, zones: list[dict]) -> list[dict]:
         """Keep one annotated frame for each currently saturated scope."""
-        key = str(self.source or "")
+        key = (str(self.source or ""), (getattr(self, "journal_session", None) or {}).get("id"))
         if getattr(self, "_capacity_evidence_source", None) != key:
             self._capacity_evidence_source = key
             self._capacity_evidence = {}
@@ -818,10 +818,18 @@ class ModernDemo(Demo):
                 if backend.cv2.imwrite(str(directory / filename), frame):
                     clip_path = (directory / filename).with_suffix(".mp4")
                     self.clip_pending[clip_path] = (self.clip_slot - 80, self.clip_slot + 80)
-                    for scope in pending:
-                        self._capacity_evidence[scope] = filename
+                else:
+                    filename = None
             except (OSError, backend.cv2.error):
+                filename = None
                 backend.LOGGER.exception("Capture de congestion indisponible")
+            for scope in pending:
+                self._capacity_evidence[scope] = filename
+                present, capacity = saturated[scope]
+                self.journal_event("alert", {"type": scope[0], "zone": scope[1], "present": present,
+                                             "event_key": f"{scope[0]}:{scope[1]}:{filename}",
+                                             "capacity": capacity, "image_file": filename,
+                                             "video_file": clip_path.name if filename else None})
         return [
             {"kind": kind, "zone": name, "image": self._capacity_evidence.get((kind, name)),
              "present": present, "capacity": capacity}
@@ -929,6 +937,7 @@ class ModernDemo(Demo):
             incidents.extend(capacity_events)
             payload = {
                 "camera": Path(str(self.source or "Caméra active")).name,
+                "camera_id": os.environ.get("TRICOLOR_ANALYSIS_CAMERA_ID") or getattr(self, "telegram_camera_id", None),
                 "source": str(self.source or ""),
                 "place": place,
                 "latitude": latitude,
@@ -1586,6 +1595,8 @@ class ModernDemo(Demo):
         self.count_line_classes.clear()
         self.count_line_directions.clear()
         self.wrong_way_lines.clear()
+        self.illegal_movements.clear()
+        self.movement_crossings.clear()
         self.line_wrong_way_enabled.set(False)
         self.line_counters.clear()
         self.line_cards.clear()

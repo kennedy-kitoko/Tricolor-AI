@@ -92,7 +92,7 @@ function renderCard(camera, item) {
       image.hidden=false;
       const run=addButton(nav,"Démarrer",()=>post(api+"/control",{action:run.dataset.action,payload:{}}));
       run.className="run primary";
-      for(const [hash,label] of [["live","Configurer"],["zones","Zones et lignes"],["metrics","Métriques"],["alerts","Alertes"],["recordings","Rapports"]]){
+      for(const [hash,label] of [["live","Flux"],["zones","Zones et lignes"],["metrics","Métriques"],["alerts","Alertes"],["settings","Paramètres"],["recordings","Vidéos et rapports"]]){
         addLink(nav,workspace+"#"+hash,label);
       }
       addButton(nav,"Terminer",async()=>{
@@ -130,20 +130,42 @@ function renderCard(camera, item) {
 }
 
 let refreshing=false;
+const supervisionCountry = document.getElementById("supervision-country");
+trafficCountry.useLinkCountry();
+let countryCameraIds = new Set();
+let archiveCountry = null;
+trafficCountry.watch(supervisionCountry, () => {
+  refresh();
+});
 async function refresh() {
   if(refreshing)return;
   refreshing=true;
   try {
-    const [analyses, map]=await Promise.all([request("/api/analyses"),request("/api/cameras")]);
-    const cameras=map.cameras||[];
+    const [analysisResult, map]=await Promise.all([
+      request("/api/analyses").then(items => ({items}), error => ({items: [], error})),
+      request("/api/cameras")
+    ]);
+    const analyses = analysisResult.items;
+    const country = trafficCountry.get();
+    const cameras = (map.cameras || []).filter(camera =>
+      !country || country === (camera.country || "unknown"));
+    countryCameraIds = new Set(cameras.map(camera => camera.id));
+    if (archiveCountry !== country) {
+      archiveCountry = country;
+      if (document.getElementById("archives").parentElement.open) loadArchives();
+    }
     const visible=new Set(cameras.map(camera=>camera.id));
     const byCamera=new Map(analyses.map(item=>[item.camera_id,item]));
     for(const [id, card] of cards){
       if(!visible.has(id)){card.remove();cards.delete(id);}
     }
     document.getElementById("empty").hidden=cameras.length>0;
+    document.getElementById("empty").textContent = country
+      ? "Aucune caméra attribuée à " + trafficCountry.label(country) + "."
+      : "Aucune caméra enregistrée sur la carte.";
     cameras.forEach(camera=>renderCard(camera,byCamera.get(camera.id)));
-  }catch(error){message.textContent=error.message;}
+    message.textContent = analysisResult.error ? "État des analyses temporairement indisponible." : "";
+  }catch(error){document.getElementById("empty").hidden=true;message.textContent=error.message;}
   finally{refreshing=false;}
 }
 
@@ -151,9 +173,14 @@ async function loadArchives(){
   const archive=document.getElementById("archives");
   try{
     const reports=await request("/api/analysis-archives");
-    archive.replaceChildren(...reports.filter(report=>!selectedCamera||report.camera_id===selectedCamera).map(report=>{
+    archive.replaceChildren(...reports.filter(report=>
+      (!selectedCamera || report.camera_id === selectedCamera) &&
+      (!trafficCountry.get() || countryCameraIds.has(report.camera_id))
+    ).map(report=>{
       const row=document.createElement("li"), link=document.createElement("a");
-      link.href="/?archive="+encodeURIComponent(report.url)+"#recordings";
+      const query = new URLSearchParams({archive: report.url});
+      if (report.session_id) query.set("session", report.session_id);
+      link.href="/?"+query+"#history";
       link.target="_blank";link.rel="noopener";
       link.textContent=[report.source,report.profile,report.completed_at,`${report.frames} images · Ouvrir`].filter(Boolean).join(" · ");
       row.append(link);

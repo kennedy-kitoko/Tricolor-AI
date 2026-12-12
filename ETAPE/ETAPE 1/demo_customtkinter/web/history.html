@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Historique des analyses · Traffic AI</title>
+<link rel="stylesheet" href="/web/traffic-widgets.css">
+<style>
+.history-chart{min-width:0}.history-chart .tw-card{--tw-bg:#212c23;border-radius:0;box-shadow:none;border:1px solid var(--line)}.history-chart .tw-kpi{position:static}.history-chart .tw-svg{overflow:hidden}
+:root.embedded{background:transparent}.embedded body{max-width:none;margin:0;padding:0}.embedded header{display:none}
+:root{color-scheme:dark;background:#101511;color:#edf4ee;font:15px system-ui;--accent:#8bf500;--line:#37443a;--muted:#b8c4ba}
+*{box-sizing:border-box}body{max-width:1440px;margin:auto;padding:clamp(16px,3vw,40px)}
+header,nav,.filters,.pagination,.media-actions{display:flex;flex-wrap:wrap;gap:12px;align-items:center}header{justify-content:space-between}h1{margin:.2em 0}h2{font-size:1.15rem;margin:0 0 12px}h3{font-size:.95rem}p{line-height:1.5}a{color:var(--accent)}label{display:grid;gap:4px}button,select,input{font:inherit;color:inherit;background:#212c23;border:1px solid var(--line);border-radius:0;padding:8px;max-width:100%}button{cursor:pointer}button:disabled{opacity:.45;cursor:default}.filters{align-items:end;margin:16px 0}.panel,.stat{background:#19221b;border:1px solid var(--line);padding:16px}.grid,.stats,.chart-grid{display:grid;gap:12px}.grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr))}.stats{grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin:16px 0}.stat strong{display:block;color:var(--accent);font-size:1.6rem}.chart-grid{grid-template-columns:minmax(85px,auto) 1fr auto;align-items:center;max-height:330px;overflow:auto}.bar{background:#303d32;height:9px;display:flex}.bar i{background:var(--accent)}.bar b{background:#a2a8ff}.muted,small{color:var(--muted)}.panel table{min-width:100%;border-collapse:collapse}th,td{padding:8px;text-align:left;border-bottom:1px solid var(--line)}.scroll{overflow:auto}.timeline{margin-top:12px}.pagination{justify-content:space-between;margin-top:12px}details{margin-top:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto}.notice{min-height:1.5em}dialog{width:min(900px,94vw);background:#19221b;color:inherit;border:1px solid var(--line);padding:16px}dialog::backdrop{background:#000a}dialog img,dialog video{display:block;max-width:100%;max-height:70vh;margin:12px auto}
+</style>
+</head>
+<body>
+<header><div><small>Traffic AI</small><h1>Historique des analyses</h1></div><nav><a href="/#live">Flux en direct</a><a href="/room">Salle de surveillance</a><button id="refresh" type="button">Actualiser</button></nav></header>
+<form id="filters" class="panel filters">
+<div>Pays de supervision · <strong id="history-country"></strong> · <a href="/camera-map" target="_top">Changer sur la carte</a></div>
+<label>Caméra ou lieu<select id="camera"></select></label>
+<label>Date de traitement<input id="date" type="date"></label>
+<label>Analyse<select id="session"></select></label>
+<label>Comparer avec<select id="compare"></select></label>
+<label>Ligne ou zone<select id="scope"></select></label>
+<label>Classe<select id="category"></select></label>
+<label>Événement<select id="kind"></select></label>
+<label>Type d’alerte<select id="alert-type"></select></label>
+<label>Dernier envoi Telegram<select id="telegram"><option value="">Tous</option><option value="sent">Envoyé</option><option value="failed">Échec</option><option value="unrecorded">Aucun envoi enregistré</option></select></label>
+<label>Depuis (s)<input id="start" type="number" min="0" step="any"></label>
+<label>Jusqu’à (s)<input id="end" type="number" min="0" step="any"></label>
+<label>Tranche<select id="bucket"><option value="60">1 minute</option><option value="300">5 minutes</option><option value="900">15 minutes</option><option value="3600">1 heure</option></select></label>
+<button type="submit">Appliquer</button>
+</form>
+<p id="message" class="notice muted" role="status"></p>
+<main id="data" hidden>
+<p id="context" class="muted"></p>
+<button type="button" id="session-report" hidden>Ouvrir / graphiques</button>
+<div id="stats" class="stats"></div>
+<section class="panel"><h2>Graphiques de l’analyse</h2>
+<p id="chart-context" class="muted"></p>
+<div id="traffic-dashboard"></div>
+<h3>Tendances calendaires · image entière</h3>
+<p class="muted">Flux directs enregistrés. Heures en UTC. Un véhicule suivi est compté une fois par session et par caméra.</p>
+<div class="filters">
+<label>Du<input id="calendar-from" type="date"></label>
+<label>Au<input id="calendar-to" type="date"></label>
+<label>Regrouper par<select id="calendar-period"><option value="13">Heure</option><option value="10" selected>Jour</option><option value="7">Mois</option><option value="4">Année</option></select></label>
+<label>Classe<select id="calendar-class"></select></label>
+<button type="button" id="calendar-refresh">Afficher les tendances</button>
+</div>
+<p id="calendar-summary" role="status"></p><div id="calendar-bars" class="chart-grid"></div>
+</section>
+<div class="grid">
+<section class="panel"><h2>Franchissements par ligne et par classe</h2><div id="lines"></div></section>
+<section class="panel"><div id="periods" class="history-chart"></div></section>
+<section class="panel"><div id="class-volume" class="history-chart"></div></section>
+<section class="panel"><h2>Présence en zone</h2><div id="zones"></div></section>
+<section class="panel"><h2>Alertes par type</h2><div id="alerts" class="chart-grid"></div></section>
+<section class="panel" id="comparison" hidden><h2>Comparaison des analyses</h2><div id="comparison-data"></div></section>
+<section class="panel"><h2>Versions du profil</h2><div id="profiles"></div></section>
+</div>
+<section class="panel timeline"><h2>Chronologie des événements</h2><p class="muted">Pour une vidéo importée, le temps indique la position dans le fichier. Pour un flux direct, il est relatif au début du traitement. L’heure de capture réelle peut être inconnue.</p><div id="events"></div><div class="pagination"><button id="previous" type="button">Précédent</button><span id="page"></span><button id="next" type="button">Suivant</button></div></section>
+</main>
+<dialog id="proof"><form method="dialog"><button>Fermer</button></form><div id="proof-content"></div></dialog>
+<script src="/web/traffic-widgets.js?v=live-passages"></script>
+<script>const PassageWidgets = window.TrafficWidgets;</script>
+<link rel="stylesheet" href="/web/traffic-widgets-dashboard.css?v=nonzero-volume">
+<script src="/web/traffic-widgets-dashboard.js?v=history-language"></script>
+<script src="/web/country-context.js"></script>
+<script src="/web/interface-portuguese.js"></script>
+<script src="/web/interface-language.js"></script>
+<script src="/web/analysis-language.js"></script>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+if (new URLSearchParams(location.search).get("embed") === "1" && window.frameElement) {
+  document.documentElement.classList.add("embedded");
+  new ResizeObserver(() => {
+    window.frameElement.style.height = Math.ceil(document.body.getBoundingClientRect().height) + "px";
+  }).observe(document.body);
+}
+const escape = value => String(value ?? "—").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const kinds = {session_started:"Début",line_crossing:"Franchissement",zone_entry:"Entrée de zone",zone_exit:"Sortie de zone",zone_track_lost:"Suivi perdu en zone",alert:"Alerte",plate_read:"Lecture de plaque",report:"Rapport"};
+let sessions = [], offset = 0, sequence = 0;
+const fmt = value => value == null ? "—" : Number(value).toLocaleString(window.trafficLanguage.locale(),{maximumFractionDigits:1});
+const classLabel = key => window.trafficAnalysisClass(key);
+const when = value => Number.isFinite(Date.parse(value))
+  ? new Intl.DateTimeFormat(window.trafficLanguage.locale(), {dateStyle:"medium", timeStyle:"medium"}).format(new Date(value)) : "—";
+const cameraKey = s => s.camera_id || s.location || "";
+let requestedSession = new URLSearchParams(location.search).get("session");
+const sessionName = s => [s.country && trafficCountry.label(s.country), s.camera_name || s.location, s.source, when(s.started_at)].filter(Boolean).join(" · ");
+async function request(path, options){
+  const response = await fetch("/api/history" + path, {cache:"no-store", ...options});
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.detail || "Requête impossible.");
+  }
+  return response.json();
+}
+function options(id, pairs, empty){
+  const target = el(id), previous = target.value;
+  target.replaceChildren(...(empty === undefined ? [] : [new Option(empty,"")]), ...pairs.map(([value,label]) => new Option(label,value)));
+  if ([...target.options].some(option => option.value === previous)) target.value = previous;
+}
+function sessionOptions(){
+  const country = trafficCountry.get();
+  const scoped = sessions.filter(s => !country || (s.country || "unknown") === country);
+  const cameras = new Map(scoped.filter(s => cameraKey(s)).map(s => [cameraKey(s),s.location || s.camera_id]));
+  options("camera", [...cameras], "Toutes");
+  const eligible = scoped.filter(s => (!el("camera").value || cameraKey(s) === el("camera").value) && (!el("date").value || (s.started_at || "").slice(0,10) === el("date").value));
+  options("session", eligible.map(s => [s.id, sessionName(s)]));
+  if (requestedSession && eligible.some(session => session.id === requestedSession)) {
+    el("session").value = requestedSession;
+    requestedSession = null;
+  }
+  options("compare", scoped.filter(s => s.id !== el("session").value && (!el("camera").value || cameraKey(s) === el("camera").value)).map(s => [s.id, sessionName(s)]), "Aucune");
+}
+function table(headers, rows){
+  if (!rows.length) return '<p class="muted">Aucune donnée pour cette sélection.</p>';
+  return '<div class="scroll"><table><thead><tr>' + headers.map(h=>"<th>"+h+"</th>").join("") + "</tr></thead><tbody>" +
+    rows.map(row => "<tr>"+row.map(v=>"<td>"+v+"</td>").join("")+"</tr>").join("") + "</tbody></table></div>";
+}
+function bars(values){
+  if (!values.length) return '<p class="muted">Aucune donnée.</p>';
+  const max = Math.max(1,...values.map(([,a,b])=>a+b));
+  return values.map(([label,a,b])=>'<span>'+escape(label)+'</span><span class="bar" aria-hidden="true"><i style="width:'+(100*a/max)+'%"></i><b style="width:'+(100*b/max)+'%"></b></span><small>'+a+(b ? ' / '+b : '')+'</small>').join("");
+}
+let calendarRequest = 0;
+async function renderVehicleCalendar() {
+  const sequence = ++calendarRequest;
+  const summary = el("calendar-summary");
+  const graph = el("calendar-bars");
+  graph.replaceChildren();
+  summary.textContent = "Chargement des comptages…";
+  try {
+    const query = new URLSearchParams({camera: el("camera").value, country: trafficCountry.get()});
+    const rows = await request("/vehicle-calendar?" + query);
+    if (sequence !== calendarRequest) return;
+    const labels = TrafficWidgets.NAMES.fr;
+    options("calendar-class", [...new Set(rows.map(row => row.category))].sort().map(key => [key, labels[key] || key]), "Toutes");
+    const from = el("calendar-from").value;
+    const to = el("calendar-to").value;
+    const category = el("calendar-class").value;
+    const period = Number(el("calendar-period").value);
+    const totals = new Map(), hours = new Map(), classes = new Map();
+    const add = (map, key, count) => map.set(key, (map.get(key) || 0) + count);
+    for (const row of rows) {
+      const day = row.hour.slice(0, 10);
+      if ((from && day < from) || (to && day > to) || (category && row.category !== category)) continue;
+      add(totals, row.hour.slice(0, period), row.count);
+      add(hours, row.hour, row.count);
+      add(classes, row.category, row.count);
+    }
+    if (!totals.size) {
+      summary.textContent = "Aucun comptage de véhicules enregistré pour ces filtres.";
+      return;
+    }
+    const leader = map => [...map].reduce((best, item) => item[1] > best[1] ? item : best);
+    const [peak, volume] = leader(hours);
+    const [dominant, count] = leader(classes);
+    const [topPeriod, periodCount] = leader(totals);
+    summary.textContent = `Période la plus chargée ${topPeriod.replace("T", " à ")} · ${fmt(periodCount)}. Pointe horaire ${peak.replace("T", " à ")} h UTC · ${fmt(volume)}. Classe dominante ${labels[dominant] || dominant} · ${fmt(count)}.`;
+    graph.innerHTML = bars([...totals].map(([key, value]) => [key.replace("T", " à "), value, 0]));
+  } catch (error) {
+    if (sequence === calendarRequest) summary.textContent = error.message;
+  }
+}
+el("calendar-refresh").onclick = renderVehicleCalendar;
+el("camera").addEventListener("change", renderVehicleCalendar);
+for (const id of ["calendar-from", "calendar-to", "calendar-class", "calendar-period"]) {
+  el(id).addEventListener("change", renderVehicleCalendar);
+}
+function renderPassageCharts(d){
+  const periods = Object.entries(d.periods);
+  const timeline = el("periods");
+  const volume = el("class-volume");
+  if (!periods.length) {
+    timeline.textContent = "Aucun passage IN / OUT pour ces filtres.";
+    volume.textContent = "Aucun volume par classe pour ces filtres.";
+    return;
+  }
+  const bucket = Number(el("bucket").value);
+  const t0 = Number(periods[0][0]);
+  const t1 = Number(periods.at(-1)[0]) + bucket;
+  const step = Math.max(1, Math.ceil((t1 - t0) / bucket / 120)) * bucket;
+  const base = {lang:"fr",t0,t1,brand:false,menu:false,hideZero:true};
+  const counts = new Map();
+  for (const line of Object.values(d.lines)) {
+    for (const [category, values] of Object.entries(line.classes)) {
+      counts.set(category, (counts.get(category) || 0) + values.in + values.out);
+    }
+  }
+  PassageWidgets.stacked(timeline, periods.flatMap(([t,v]) =>
+    [{t:Number(t),cls:"in",count:v.in},{t:Number(t),cls:"out",count:v.out}]),
+    {...base, title:"Passages IN / OUT dans le temps", classes:["in","out"], step,
+     footer:"Tranches de " + fmt(step / 60) + " min"});
+  PassageWidgets.rose(volume, [...counts].map(([cls,count]) => ({cls,count})),
+    {...base, title:"Passages par classe", classes:[...counts.keys()]});
+}
+function render(d, comparison){
+  const host = el("traffic-dashboard");
+  if (d.charts) {
+    const charts = d.charts;
+    const detections = charts.detections || [];
+    const lines = Array.from(new Set(charts.crossings.map(event => event.line)), id => ({id}));
+    const zones = Array.from(new Set(charts.zoneEvents.map(event => event.zone)), id => ({id}));
+    const chartVersion = JSON.stringify([window.trafficLanguage.language(), d.session.id, charts.range, detections.length, charts.crossings.length, charts.zoneEvents.length]);
+    el("chart-context").textContent = detections.length
+      ? "Image entière · véhicules suivis par classe. Pour une vidéo, les temps sont relatifs au début du fichier."
+      : "Cette session ne contient pas de comptage sur l’image entière. Les passages et visites enregistrés restent disponibles.";
+    if (host.dataset.version !== chartVersion) {
+      if (!host.dataset.version) renderVehicleCalendar();
+      TrafficWidgets.dashboard(host, {...charts, detections: detections.length ? detections : undefined, lines, zones}, {
+        kind: detections.length ? "image" : lines.length ? "line" : "zone",
+        lang: window.trafficLanguage.language(), relativeOnly: true,
+      });
+      host.dataset.version = chartVersion;
+    }
+  }
+  el("data").hidden = false;
+  const reportButton = el("session-report");
+  reportButton.hidden = !d.report_url;
+  reportButton.onclick = () => {
+    if (!d.report_url) return;
+    if (window.parent !== window) window.parent.postMessage({type:"open-session-report", url:d.report_url}, location.origin);
+    else location.assign("/?" + new URLSearchParams({archive:d.report_url,session:d.session.id}) + "#history");
+  };
+  options("scope",d.filters.scopes.map(x=>[x,x]),"Toutes");
+  options("category",d.filters.classes.map(x=>[x,classLabel(x)]),"Toutes");
+  options("kind",d.filters.kinds.map(x=>[x,kinds[x] || x]),"Tous");
+  options("alert-type",Object.entries(d.alert_types),"Tous");
+  const catalogSession = sessions.find(session => session.id === d.session.id);
+  el("context").textContent = sessionName(catalogSession || d.session) + " · " + d.session.model + " · " + window.trafficLanguage.translate(({running:"Session ouverte",completed:"Terminée",interrupted:"Interrompue",source_ended:"Flux terminé"}[d.session.status] || d.session.status));
+  const sections = [["Franchissements",d.crossings],["Séjours terminés",d.visits],["Alertes",d.total_alerts],["Événements",d.total]];
+  el("stats").innerHTML = sections.map(([label,n])=>'<div class="stat"><strong>'+fmt(n)+'</strong>'+label+'</div>').join("");
+  const lineRows = Object.entries(d.lines).flatMap(([name,l])=>[[escape(name),"Toutes",l.in,l.out],...Object.entries(l.classes).map(([c,n])=>[escape(name),escape(classLabel(c)),n.in,n.out])]);
+  el("lines").innerHTML = table(["Ligne","Classe","IN","OUT"],lineRows);
+  renderPassageCharts(d);
+  el("zones").innerHTML = table(["Zone","Entrées","Sorties","Perdus","Séjour moyen","Max."],Object.entries(d.zones).map(([z,v])=>[escape(z),v.entries,v.exits,v.lost,v.exits ? fmt(v.duration_sum/v.exits)+" s" : "—",v.exits ? fmt(v.duration_max)+" s" : "—"]));
+  el("alerts").innerHTML = bars(Object.entries(d.alerts).map(([k,v])=>[k,v,0]));
+  el("profiles").innerHTML = Object.entries(d.profiles).map(([key,p])=>'<details><summary>'+escape(p.name)+' · '+escape(key.slice(0,12))+'</summary><pre>'+escape(JSON.stringify(p,null,2))+'</pre></details>').join("") || "Aucun profil enregistré.";
+  el("comparison").hidden = !comparison;
+  if (comparison) {
+    const balance = x=>Object.values(x.lines).reduce((sum,line)=>[sum[0]+line.in,sum[1]+line.out],[0,0]);
+    const a=balance(d), b=balance(comparison);
+    el("comparison-data").innerHTML = '<p>'+escape(sessionName(comparison.session))+'</p><p class="muted">Même filtre de temps relatif. Comparez des plages de durée et des conditions similaires.</p>'+
+      table(["Indicateur","Analyse affichée","Référence"],[["IN",a[0],b[0]],["OUT",a[1],b[1]],["Séjours terminés",d.visits,comparison.visits],["Alertes",d.total_alerts,comparison.total_alerts]]);
+  }
+  el("events").innerHTML = table(["Temps relatif","Traitement","Événement","Ligne / zone","Objet","Preuve / validation","Telegram"], d.events.map(e=>{
+    const p=e.payload, id=escape(e.id);
+    const buttons=[];
+    const attempts = e.telegram_attempts || [];
+    const latest = attempts.at(-1);
+    const delivery = a => (a.status === "sent" ? "Envoyé" : "Échec") + (a.error ? " · " + a.error : "");
+    const telegram = e.kind === "alert"
+      ? (latest ? '<details><summary>' + escape(delivery(latest)) + '</summary>' +
+          attempts.slice().reverse().map(a => '<div>' + escape(when(a.attempted_at) + " · " + delivery(a)) + '</div>').join("") + '</details>'
+        : "Aucun envoi enregistré")
+      : "—";
+    if (p.image_file) buttons.push('<button data-proof="image" data-id="'+id+'">Capture</button>');
+    if (p.video_file || p.image_file) buttons.push('<button data-proof="video" data-id="'+id+'">Clip</button>');
+    if (e.kind === "alert" && !buttons.length) buttons.push('<small>Preuve non référencée</small>');
+    if (e.kind==="alert") buttons.push('<select aria-label="Validation de l’alerte" data-review="'+id+'">'+[["pending","À vérifier"],["confirmed","Confirmée"],["dismissed","Écartée"]].map(([value,label])=>'<option value="'+value+'"'+(value===e.review_status?' selected':'')+'>'+label+'</option>').join("")+'</select>');
+    return [fmt(e.elapsed_seconds)+" s",escape(when(e.processed_at_utc)),escape(e.alert_label || p.type || kinds[e.kind] || e.kind)+(p.direction?" · "+escape(p.direction.toUpperCase()):""),escape(p.line||p.zone),escape([classLabel(p.class),p.track_id!=null?"#"+p.track_id:null,p.seconds!=null?fmt(p.seconds)+" s":null,p.speed_kmh!=null?fmt(p.speed_kmh)+" km/h":null,p.ocr_text,p.present!=null?fmt(p.present)+" / "+fmt(p.capacity)+" véhicules":null].filter(Boolean).join(" · ")||"—"),'<div class="media-actions">'+buttons.join("")+'</div>',telegram];
+  }));
+  el("page").textContent=d.total ? (offset+1)+"–"+Math.min(offset+80,d.total)+" / "+d.total : "0 événement";
+  el("previous").disabled=offset===0;
+  el("next").disabled=offset+80>=d.total;
+}
+async function load(){
+  const current = ++sequence;
+  const id=el("session").value;
+  if(!id){el("data").hidden=true;el("message").textContent=sessions.length?"Aucune analyse pour ce filtre.":"Le journal apparaîtra après le démarrage d’une analyse.";return;}
+  el("message").textContent="Chargement du journal…";
+  const params = new URLSearchParams({offset,bucket:el("bucket").value,scope:el("scope").value,category:el("category").value,kind:el("kind").value,alert_type:el("alert-type").value,telegram:el("telegram").value});
+  for(const id of ["start","end"]) if(el(id).value!=="") params.set(id,el(id).value);
+  try {
+    const query="?"+params;
+    const [d,comparison] = await Promise.all([request("/"+encodeURIComponent(id)+query),el("compare").value ? request("/"+encodeURIComponent(el("compare").value)+query) : null]);
+    if(current!==sequence)return;
+    render(d,comparison);
+    el("message").textContent="";
+  } catch(error){if(current===sequence)el("message").textContent=error.message;}
+}
+function resetEvents(){for(const id of ["scope","category","kind"])el(id).value=""; offset=0;}
+async function refresh(){
+  try{
+    sessions=await request("");
+    const cameras=new Map(sessions.filter(s=>cameraKey(s)).map(s=>[cameraKey(s),s.location || s.camera_id]));
+    options("camera",[...cameras],"Toutes");
+    sessionOptions();
+    await load();
+  }catch(e){el("message").textContent=e.message;}
+}
+trafficCountry.watch(el("history-country"), () => {
+  resetEvents();
+  sessionOptions();
+  load();
+  renderVehicleCalendar();
+});
+for(const id of ["camera","date","session"]){
+  el(id).addEventListener("change",()=>{resetEvents();sessionOptions();load();});
+}
+el("filters").addEventListener("submit",e=>{e.preventDefault();offset=0;load();});
+el("compare").addEventListener("change",()=>{offset=0;load();});
+el("refresh").addEventListener("click",refresh);
+window.addEventListener("message",event=>{if(event.origin===location.origin&&event.data?.type==="refresh-history")refresh();});
+window.addEventListener("storage",event=>{if(event.key==="tricolor-language"){load();renderVehicleCalendar();}});
+el("previous").addEventListener("click",()=>{offset=Math.max(0,offset-80);load();});
+el("next").addEventListener("click",()=>{offset+=80;load();});
+el("events").addEventListener("change", async e=>{
+  if(!e.target.dataset.review)return;
+  try{
+    await request("/"+encodeURIComponent(el("session").value)+"/review/"+encodeURIComponent(e.target.dataset.review),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({status:e.target.value})});
+    await load();
+  }catch(error){el("message").textContent=error.message;}
+});
+el("events").addEventListener("click",e=>{
+  const button=e.target.closest("[data-proof]");
+  if(!button)return;
+  const target=el("proof-content");
+  target.textContent="";
+  const media=document.createElement(button.dataset.proof==="video"?"video":"img");
+  media.controls=true;
+  media.alt="Capture de l’alerte";
+  media.addEventListener("error",()=>{target.textContent="Preuve indisponible. Le clip peut être en cours de préparation.";});
+  target.append(media);
+  media.src="/api/history/"+encodeURIComponent(el("session").value)+"/evidence/"+encodeURIComponent(button.dataset.id)+"/"+button.dataset.proof;
+  el("proof").showModal();
+});
+el("proof").addEventListener("close",()=>el("proof-content").replaceChildren());
+refresh();
+</script>
+</body>
+</html>

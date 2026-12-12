@@ -10,8 +10,26 @@ const labels = {
   'capacity-parking': 'Parking complet'
 };
 let map, selected, popup, rows = new Map();
+let satelliteData, lastCountry;
+const countryFilter = document.querySelector("#satellite-country");
+trafficCountry.populate(countryFilter, ["AO", "GA", "TG", "CD", "CG"]);
+trafficCountry.bind(countryFilter, () => { if (satelliteData) renderCountry(); });
+
+function renderCountry() {
+  const all = satelliteData.cameras || [];
+  trafficCountry.populate(countryFilter, all.map(camera => camera.country));
+  const country = countryFilter.value;
+  trafficCountry.roomLink(document.querySelector('header a[href^="/room"]'), country);
+  const cameras = country ? all.filter(camera => camera.country === country) : all;
+  render({...satelliteData, cameras, allCameras: all});
+  if (country !== lastCountry && country && cameras.length) {
+    const bounds = new mapboxgl.LngLatBounds();
+    for (const camera of cameras) bounds.extend([camera.longitude, camera.latitude]);
+    map.fitBounds(bounds, {padding: 80, maxZoom: 9});
+  }
+  lastCountry = country;
+}
 const cameraName = camera => camera.name || 'Caméra';
-const source = value => String(value || '').replace(/^\/data\//, '');
 const api = feed => feed?.analysis_id ? '/api/analyses/' + encodeURIComponent(feed.analysis_id) : '/api';
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -27,12 +45,7 @@ function icon(kind) {
   return image;
 }
 function describe(data, camera) {
-  const feeds = data.feeds || [];
-  const matches = feed => source(camera.source) && source(camera.source) === source(feed?.source);
-  const direct = feeds.find(feed => String(feed.camera_id || '') === String(camera.id));
-  const sameSource = feeds.filter(feed => !feed.camera_id && matches(feed));
-  const uniqueSource = data.cameras.filter(item => matches(item)).length === 1;
-  const candidate = direct || (uniqueSource && (sameSource.length === 1 ? sameSource[0] : matches(data.active) && data.active));
+  const candidate = window.trafficCameraAlerts.feedForCamera(camera, data);
   const fallback = Math.max(1, Number(data.camera_vehicle_threshold) || 20);
   const state = window.trafficCameraAlerts.cameraState(camera, candidate, fallback);
   const feed = state.level === 'unknown' ? null : candidate;
@@ -166,7 +179,8 @@ function render(data) {
 async function loadCameras() {
   const response = await fetch('/api/cameras', {cache:'no-store', signal:AbortSignal.timeout(5000)});
   if (!response.ok) throw new Error('Caméras indisponibles');
-  render(await response.json());
+  satelliteData = await response.json();
+  renderCountry();
 }
 async function refresh() {
   try { await loadCameras(); } catch {

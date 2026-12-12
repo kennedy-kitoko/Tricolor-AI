@@ -5,3 +5,7 @@
 .camera-evidence{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:8px;align-items:start}.camera-evidence .alerts{grid-template-columns:minmax(0,1fr);margin-top:0}.camera-evidence:has(.preview[hidden]){display:block}
 .camera-detail{--text:#eef4ef;--muted:#97a69b;--line:#29372f}.mapboxgl-popup-content{background:#151d19;width:min(402px,88vw);max-height:75dvh;overflow:auto}.mapboxgl-popup-content .popup-buttons a{color:var(--text)}.mapboxgl-popup-content .popup-buttons .configure-button{color:#102009}
 .mapboxgl-popup .camera-detail{font:14px/1.45 "Segoe UI",system-ui,sans-serif}
+header nav{align-items:center}
+header nav select,header nav a{font:inherit;color:inherit;background:#232e26;border:1px solid #425146;border-radius:0;padding:8px 12px;text-decoration:none}
+header nav #satellite-country{border-color:var(--accent);min-width:165px}
+header nav a:hover,header nav select:focus-visible{outline:1px solid var(--accent)}

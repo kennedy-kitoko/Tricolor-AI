@@ -45,10 +45,12 @@
   <main>
     <div id="map"></div>
     <aside>
+      <section class="card"><label for="country-view">Pays de supervision</label><select id="country-view"></select></section>
       <section class="card" id="active"><h2>Caméras et métriques</h2><div id="camera-list"><p class="muted">Chargement des caméras…</p></div><div id="active-detail"></div><div id="notice"></div></section>
       <section class="card" id="form-card" hidden>
         <h2 id="form-title">Enregistrer un point caméra</h2>
         <form id="camera-form">
+          <label for="camera-country">Pays de la caméra</label><select id="camera-country" name="country"></select>
           <input name="id" type="hidden">
           <input name="place" type="hidden">
           <input name="name" required maxlength="80" placeholder="Nom · ex. Avenue Kasavubu">
@@ -94,9 +96,10 @@
   <script src="/web/interface-language.js?v=telegram-3"></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
-  <script src="/web/camera-alerts.js"></script>
+  <script src="/web/camera-alerts.js?v=camera-id"></script>
   <script src="/web/camera-popup.js"></script>
   <script src="/web/profile-source.js?v=usb-camera-profile-1"></script>
+  <script src="/web/country-context.js?v=relative-room-link"></script>
   <script>
     const map=L.map('map',{zoomControl:true}).setView([-4.325,15.322],12);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);
@@ -147,7 +150,7 @@
         filterCameraProfiles();
       }catch(error){document.getElementById('notice').textContent=error.message}
     }
-    const {sameSource, iconFile} = window.trafficCameraAlerts;
+    const {feedForCamera, iconFile} = window.trafficCameraAlerts;
     const globalThreshold = () => vehicleThreshold;
     const cameraState = (camera, active) => window.trafficCameraAlerts.cameraState(camera, active, globalThreshold());
     function markerAlertIcons(incidents = []) {
@@ -198,15 +201,52 @@
     map.addControl(new HeatControl());
     const popup = (camera, active) => window.trafficCameraPopup.popup(camera, active, globalThreshold());
     map.on('popupopen',event=>startPopupPreview(event.popup));
+    const countries = {
+      AO: ["Angola", [-12.3, 17.6], 5], GA: ["Gabon", [-0.6, 11.8], 6],
+      TG: ["Togo", [8.6, 1.1], 6], CD: ["RDC · Congo-Kinshasa", [-2.8, 23.7], 5],
+      CG: ["Congo-Brazzaville", [-0.6, 15.2], 5],
+    };
+    const countryView = document.getElementById("country-view");
+    const cameraCountry = document.getElementById("camera-country");
+    for (const select of [countryView, cameraCountry]) {
+      select.add(new Option(select === countryView ? "Tous les pays" : "Automatique · selon les coordonnées", ""));
+      for (const [code, [label]] of Object.entries(countries)) select.add(new Option(label, code));
+    }
+    function changeCountry() {
+      trafficCountry.roomLink(document.querySelector('header a[href^="/room"]'), countryView.value);
+      const selected = countries[countryView.value];
+      if (selected) map.setView(selected[1], selected[2]);
+      else if (countryView.value) {
+        const points = latest.cameras.filter(camera => camera.country === countryView.value)
+          .map(camera => [camera.latitude, camera.longitude]);
+        if (points.length) map.fitBounds(points, {maxZoom: 8, padding: [35, 35]});
+      }
+      if (latest) render(latest);
+    }
+    trafficCountry.bind(countryView, changeCountry);
+    if (countryView.value) changeCountry();
     function render(data){
+      for (const code of new Set((data.cameras || []).map(camera => camera.country).filter(Boolean))) {
+        for (const select of [countryView, cameraCountry]) {
+          if (![...select.options].some(option => option.value === code)) {
+            select.add(new Option(new Intl.DisplayNames(["fr"], {type:"region"}).of(code), code));
+          }
+        }
+      }
+      if (countryView.value) {
+        latest = data;
+        renderCountry({...data, allCameras: data.cameras, cameras: (data.cameras || []).filter(camera => camera.country === countryView.value)});
+        latest = data;
+        return;
+      }
+      renderCountry(data);
+    }
+    function renderCountry(data){
       latest=data;const list=document.getElementById('camera-list');const mainFeed=data.active;const threshold=Number(data.camera_vehicle_threshold??mainFeed?.camera_vehicle_threshold);if(threshold>=1)vehicleThreshold=threshold;const thresholdOutput=document.getElementById('vehicle-threshold');if(thresholdOutput)thresholdOutput.textContent=String(vehicleThreshold);const cameras=[...(data.cameras||[])];cameraRegistry.clear();cameras.forEach(camera=>cameraRegistry.set(String(camera.id),camera));
-      const feeds=data.feeds||[];
-      const feedFor=c=>feeds.find(feed=>String(feed.camera_id||"")===String(c.id))
-        ||feeds.find(feed=>!feed.camera_id&&sameSource(c.source,feed.source))
-        ||(c.id==="__active__"||sameSource(c.source,mainFeed?.source)?mainFeed:null);
-      const matches=mainFeed&&cameras.some(c=>sameSource(c.source,mainFeed.source));
+      const feedFor=c=>feedForCamera(c,data);
+      const matches=mainFeed&&cameras.some(c=>feedFor(c)===mainFeed);
       const active=mainFeed;
-      if(active&&!matches)cameras.push({id:'__active__',name:active.camera||'Caméra active',source:active.source,latitude:active.latitude,longitude:active.longitude,place:active.place});
+      if(active&&!matches&&!countryView.value&&!active.camera_id)cameras.push({id:'__active__',name:active.camera||'Caméra active',source:active.source,latitude:active.latitude,longitude:active.longitude,place:active.place});
       list.innerHTML=cameras.length?cameras.map(c=>{const active=feedFor(c);const threshold=Number(active?.camera_vehicle_threshold)||vehicleThreshold;const state=cameraState(c,active);const stateClass=state.level==='alert'||state.level==='congested'?'red':state.level==='warning'?'yellow':state.level==='normal'?'green':'gray';const statusText=state.level==='unknown'?'AUCUNE DONNÉE':state.label.toLocaleUpperCase('fr-FR');return `<div class="camera-row" data-id="${esc(c.id)}"><b>${esc(c.name)}</b><div class="muted">${esc(c.place||c.source||'Position enregistrée')}</div><span class="tag"><i class="state-dot ${stateClass}"></i>${esc(statusText)}${state.vehicles===null?'':` · ${state.vehicles}/${threshold}`}</span></div>`}).join(''):'<p class="muted">Aucun point caméra. Ajoutez une caméra pour commencer.</p>';
       const heatPoints=[];
       for(const c of cameras){if(!Number.isFinite(Number(c.latitude))||!Number.isFinite(Number(c.longitude)))continue;const key=String(c.id);const active=feedFor(c);const threshold=Number(active?.camera_vehicle_threshold)||vehicleThreshold;const state=cameraState(c,active);let marker=markers.get(key);if(!marker){marker=L.marker([c.latitude,c.longitude],{icon:icon(state)}).addTo(map);marker.trafficIconSignature=JSON.stringify([state.level,state.incidents]);markers.set(key,marker)}else{marker.setLatLng([c.latitude,c.longitude]);const signature=JSON.stringify([state.level,state.incidents]);if(marker.trafficIconSignature!==signature){marker.setIcon(icon(state));marker.trafficIconSignature=signature}}if(!marker.isPopupOpen()){
@@ -225,8 +265,10 @@
           }
         }
         const feedKey=feedApi(active);
-        if(Boolean(load)!==(state.vehicles!==null)||marker.trafficFeed!==feedKey){
+        const lineMetrics=JSON.stringify(active?.lines || []);
+        if(Boolean(load)!==(state.vehicles!==null)||marker.trafficFeed!==feedKey||marker.trafficLines!==lineMetrics){
           marker.trafficFeed=feedKey;
+          marker.trafficLines=lineMetrics;
           marker.setPopupContent(popup(c,active));
           startPopupPreview(marker.getPopup());
         }else if(classes&&state.vehicles!==null){
@@ -251,6 +293,13 @@
         const intensity=heatIntensity(state.vehicles,threshold);
         if(intensity>0)heatPoints.push([Number(c.latitude),Number(c.longitude),intensity]);
       }}
+      const displayed = new Set(cameras.map(camera => String(camera.id)));
+      for (const [id, marker] of markers) {
+        if (!displayed.has(id)) {
+          map.removeLayer(marker);
+          markers.delete(id);
+        }
+      }
       heatLayer.setLatLngs(heatPoints);
       if(active&&Number.isFinite(Number(active.latitude))&&Number.isFinite(Number(active.longitude))&&!matches){const bounds=cameras.filter(c=>Number.isFinite(Number(c.latitude))).map(c=>[Number(c.latitude),Number(c.longitude)]);if(firstFit&&bounds.length){map.fitBounds(bounds,{padding:[35,35],maxZoom:14});firstFit=false}}
       list.querySelectorAll('.camera-row').forEach(row=>row.onclick=()=>{const marker=markers.get(row.dataset.id);if(marker){map.setView(marker.getLatLng(),16,{animate:true});marker.openPopup()}});
@@ -285,13 +334,29 @@
       }
     }
     telegramMode.addEventListener('change', updateCameraTelegramFields);
+    const openCameraEditor = openCameraForm;
+    openCameraForm = (camera = null) => {
+      openCameraEditor(camera);
+      cameraCountry.value = camera?.country || "";
+    };
     document.getElementById('cancel-camera-edit').onclick=()=>{document.getElementById('form-card').hidden=true;document.getElementById('camera-form').reset()};
     map.on('click',event=>{openCameraForm();const editor=document.getElementById('camera-form');editor.elements.latitude.value=event.latlng.lat.toFixed(6);editor.elements.longitude.value=event.latlng.lng.toFixed(6);editor.elements.name.focus();document.getElementById('notice').textContent='Coordonnées du point sélectionné sur la carte.'});
     document.getElementById('camera-form').onsubmit=async event=>{event.preventDefault();const editor=event.currentTarget;const form=new FormData(editor);const payload=Object.fromEntries(form.entries());if(payload.telegram_mode!=='custom'){delete payload.telegram_token;delete payload.telegram_chat_id}payload.latitude=Number(payload.latitude);payload.longitude=Number(payload.longitude);const editing=Boolean(payload.id);if(document.getElementById("source-type").value==="rtsp"){try{const url=new URL(payload.source.trim());if(url.protocol!=="rtsp:"||!url.hostname)throw Error();payload.source=payload.source.trim()}catch{document.getElementById("notice").textContent="Saisissez une adresse RTSP valide.";return}}try{const response=await fetch('/api/cameras',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const result=await response.json();if(!response.ok)throw new Error(result.detail||result.error||'Enregistrement impossible');editor.reset();document.getElementById('form-card').hidden=true;document.getElementById('notice').textContent=editing?'Emplacement de la caméra mis à jour.':'Caméra enregistrée.';await refresh();map.setView([payload.latitude,payload.longitude],16,{animate:true})}catch(error){document.getElementById('notice').textContent=error.message}};
     document.addEventListener('click',async event=>{const edit=event.target.closest('[data-edit-camera]');if(edit){const camera=cameraRegistry.get(edit.dataset.editCamera);if(camera)openCameraForm(camera);return}const button=event.target.closest('[data-delete-camera]');if(!button)return;const id=button.dataset.deleteCamera;if(!window.trafficLanguage.confirm('Supprimer cette caméra enregistrée de la carte ?'))return;try{const response=await fetch('/api/cameras?id='+encodeURIComponent(id),{method:'DELETE'});const result=await response.json();if(!response.ok)throw new Error(result.error||'Suppression impossible');const marker=markers.get(id);if(marker)map.removeLayer(marker);markers.delete(id);document.getElementById('notice').textContent='Caméra supprimée de la carte.';await refresh()}catch(error){document.getElementById('notice').textContent=error.message}});
     const editCamera=new URLSearchParams(location.search).get('edit');
     loadSourceOptions();
-    refresh().then(()=>{if(editCamera&&cameraRegistry.has(editCamera))openCameraForm(cameraRegistry.get(editCamera))});
+    refresh().then(()=>{
+      const camera = latest.cameras?.find(item => String(item.id) === editCamera);
+      if (!camera) return;
+      countryView.value = camera.country || "";
+      countryView.dispatchEvent(new Event("change"));
+      const marker = markers.get(String(camera.id));
+      if (marker) {
+        map.setView(marker.getLatLng(), 16);
+        marker.openPopup();
+      }
+      openCameraForm(camera);
+    });
     setInterval(refresh,1500);
   </script>
 </body>

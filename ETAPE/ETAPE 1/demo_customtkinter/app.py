@@ -4,6 +4,9 @@ import json
 import logging
 import math
 import os
+import sqlite3
+from contextlib import closing
+import uuid
 import hashlib
 import subprocess
 import queue
@@ -11,7 +14,7 @@ import shutil
 import threading
 import time
 from collections import Counter, defaultdict, deque
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 from tkinter import Canvas, filedialog, messagebox, ttk
@@ -30,7 +33,7 @@ from traffic_video_layers import TRACE_THICKNESS, Observation, VideoLayers
 from traffic_slowdown import LaneSlowdown, SlowdownMonitor
 from traffic_plate import PlateOCR
 from traffic_models import (
-    AdaptiveConfig, DIRECTIONS, LineMetrics, NO_ZONES, ProcessingReport, SourceSpec,
+    AdaptiveConfig, DIRECTIONS, LineMetrics, NO_ZONES, ProcessingReport, ReportRepository, SourceSpec,
     ZoneMetrics, ZoneProfile, ZoneWaitAlert, approach_polygons, read_interface_language, telegram_alert_caption,
 )
 
@@ -221,6 +224,7 @@ class Demo(ctk.CTk):
         self.report_line_passages = []
         self.report_event_keys = set()
         self.report_class_frames = {}
+        self.report_class_minutes = {}
         self.report_zone_max = {}
         self.report_speed_sum = 0.0
         self.report_speed_samples = 0
@@ -237,6 +241,8 @@ class Demo(ctk.CTk):
         self.count_line_directions = {}
         self.count_line_classes: dict[str, set[str]] = {}
         self.wrong_way_lines = set()
+        self.illegal_movements = set()
+        self.movement_crossings = {}
         self.line_wrong_way_enabled = ctk.BooleanVar(value=False)
         self.line_counters = {}
         self.line_wrong_way_alerts = {}
@@ -958,6 +964,7 @@ class Demo(ctk.CTk):
                 "alert": dict(alert),
                 "event_key": event_key,
                 "generation": self.telegram_generation,
+                "journal_session_id": (getattr(self, "journal_session", None) or {}).get("id"),
                 "annotated_frame": annotated_frame.copy(),
                 "source_frame": source_frame.copy(),
                 "location": self.camera_location_var.get().strip(),
@@ -1017,6 +1024,27 @@ class Demo(ctk.CTk):
             raise RuntimeError("Encodage JPEG impossible pour l’alerte Telegram.")
         return encoded.tobytes()
 
+    def check_illegal_movement(self, track_id, line, category, box, now):
+        track = self.movement_crossings.setdefault(track_id, {"lines": {}, "fired": set()})
+        track["last_seen"] = now
+        for start, end in sorted(self.illegal_movements):
+            pair = (start, end)
+            origin_frame = track["lines"].get(start)
+            if end != line or origin_frame is None or origin_frame >= self.index or pair in track["fired"]:
+                continue
+            track["fired"].add(pair)
+            route = f"{start} → {end}"
+            key = f"illegal-movement:{start}:{end}:{track_id}"
+            self.line_wrong_way_alerts[key] = {
+                "event_key": key, "track_id": track_id, "class": category,
+                "seconds": 0.0, "box": box.tolist(), "zone": route, "line": route,
+                "from_line": start, "to_line": end, "type": "MOUVEMENT INTERDIT",
+                "started": now, "last_seen": now,
+                "timestamp": datetime.now().astimezone().isoformat(timespec="seconds"),
+                "location": self.camera_location_var.get().strip(),
+            }
+        track["lines"].setdefault(line, self.index)
+
     def make_stop_crop(self, frame: np.ndarray, alert: dict) -> np.ndarray:
         height, width = frame.shape[:2]
         x1, y1, x2, y2 = map(int, alert["box"])
@@ -1031,6 +1059,7 @@ class Demo(ctk.CTk):
         alert_type = alert.get("type", "VEHICULE IMMOBILE")
         icon = {
             "VEHICULE IMMOBILE": "stop", "SENS INVERSE": "wrong_way",
+            "MOUVEMENT INTERDIT": "illegal-movement",
             "ZONE INTERDITE": "warning", "APPROCHE ZONE INTERDITE": "zone-approach",
             "ATTENTE MAXIMALE ATTEINTE": "wait",
         }.get(alert_type, "warning")
@@ -1055,6 +1084,7 @@ class Demo(ctk.CTk):
                 ):
                     continue
                 self.send_stop_telegram(payload)
+                self.journal_telegram_attempt(payload, "sent")
                 LOGGER.info(
                     "Alerte Telegram envoyée : type=%s, caméra=%s, zone=%s, durée=%.1f s",
                     payload["alert"].get("type", "VEHICULE IMMOBILE"), payload["camera"], payload["alert"]["zone"], float(payload["alert"]["seconds"]),
@@ -1066,13 +1096,32 @@ class Demo(ctk.CTk):
             except Exception as exc:
                 response = getattr(exc, "response", None)
                 status = response.status_code if response is not None else None
+                self.journal_telegram_attempt(payload, "failed", f"HTTP {status}" if status else type(exc).__name__)
                 LOGGER.warning("Échec Telegram (%s, HTTP %s).", type(exc).__name__, status)
                 self.set_telegram_status(f"Échec alerte Telegram · {f'HTTP {status}' if status else type(exc).__name__}.")
             finally:
                 state = self.telegram_alert_state.get(payload.get("event_key"))
-                if state is not None:
+                if state is not None and payload["generation"] == self.telegram_generation:
                     state["pending"] = False
                 self.telegram_queue.task_done()
+
+    def journal_telegram_attempt(self, payload, status, error=None):
+        session_id = payload.get("journal_session_id")
+        if not session_id:
+            return
+        try:
+            path = self.journal_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with closing(sqlite3.connect(path, timeout=5)) as connection, connection:
+                connection.execute("""CREATE TABLE IF NOT EXISTS telegram_attempts (
+                    id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, event_key TEXT NOT NULL,
+                    attempted_at TEXT NOT NULL, status TEXT NOT NULL, error TEXT)""")
+                connection.execute("CREATE INDEX IF NOT EXISTS telegram_attempts_session ON telegram_attempts(session_id, id)")
+                connection.execute("""INSERT INTO telegram_attempts
+                    (session_id,event_key,attempted_at,status,error) VALUES (?,?,?,?,?)""",
+                    (session_id, payload["event_key"], datetime.now(timezone.utc).isoformat(), status, error))
+        except (sqlite3.Error, OSError):
+            LOGGER.exception("Résultat Telegram non enregistré dans SQLite")
 
     def telegram_language(self) -> str:
         path = Path(os.environ.get("TRICOLOR_INTERFACE_LANGUAGE_PATH", str(self.config_path.parent / "interface-language")))
@@ -1248,6 +1297,113 @@ class Demo(ctk.CTk):
         self.record_button_text.set("Arrêter l'enregistrement")
         self.status.set(f"Enregistrement en cours : {self.recording_path.name}")
 
+    def journal_profile(self):
+        profile = {
+            "name": getattr(self, "_last_loaded_profile", None) or NO_ZONES,
+            "size": list(self.frame.shape[1::-1]) if self.frame is not None else None,
+            "zones": self.zones,
+            "custom_zones": self.custom_zones,
+            "lines": self.count_lines,
+            "directions": self.count_line_directions,
+            "line_classes": {name: sorted(classes) for name, classes in self.count_line_classes.items()},
+            "zone_capacity": self.zone_vehicle_thresholds,
+            "named_zones": sorted(self.named_zone_names),
+            "forbidden_zones": sorted(self.forbidden_zone_names),
+            "parking_zones": sorted(self.parking_zones),
+            "forbidden_thresholds": self.forbidden_thresholds,
+            "stationary_thresholds": self.stationary_thresholds,
+            "forbidden_classes": {name: sorted(classes) for name, classes in self.forbidden_zone_classes.items()},
+            "wrong_way_lines": sorted(self.wrong_way_lines),
+            "illegal_movements": sorted(self.illegal_movements),
+            "speed_calibration": self.speed_calibration,
+        }
+        raw = json.dumps(profile, ensure_ascii=False, sort_keys=True)
+        return hashlib.sha256(raw.encode()).hexdigest(), raw
+
+    def journal_event(self, kind, data):
+        if not getattr(self, "journal_session", None):
+            return
+        if len(self.journal_rows) >= 2000:
+            return
+        if getattr(self, "journal_profile_frame", None) != self.index:
+            self.journal_profile_frame = self.index
+            self.journal_profile_data = self.journal_profile()
+        version, geometry = self.journal_profile_data
+        self.journal_profiles[version] = geometry
+        elapsed = None if self.is_live_source() else max(0, self.index - 1) / max(1, self.fps)
+        self.journal_rows.append((uuid.uuid4().hex, self.journal_session["id"], version, kind,
+                                  self.index, elapsed, datetime.now(timezone.utc).isoformat(),
+                                  json.dumps(data, ensure_ascii=False, default=str)))
+
+    @staticmethod
+    def journal_path():
+        return Path(os.environ.get("TRICOLOR_JOURNAL_PATH", str(Path(os.environ.get("TRICOLOR_EXPORT_DIR", "/data/outputs")) / "traffic-journal.sqlite3")))
+
+    def flush_journal(self, status=None):
+        session = getattr(self, "journal_session", None)
+        if session is None:
+            return
+        path = self.journal_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            connection = sqlite3.connect(path, timeout=.15)
+            try:
+                connection.execute("PRAGMA journal_mode=WAL")
+                with connection:
+                    connection.execute("""CREATE TABLE IF NOT EXISTS sessions (
+                        id TEXT PRIMARY KEY, camera_id TEXT, location TEXT, source TEXT,
+                        model TEXT, started_at TEXT, status TEXT, finished_at TEXT)""")
+                    connection.execute("CREATE TABLE IF NOT EXISTS profiles (version TEXT PRIMARY KEY, geometry_json TEXT NOT NULL)")
+                    connection.execute("""CREATE TABLE IF NOT EXISTS events (
+                        id TEXT PRIMARY KEY, session_id TEXT NOT NULL, profile_version TEXT NOT NULL,
+                        kind TEXT NOT NULL, frame INTEGER NOT NULL, video_seconds REAL,
+                        processed_at_utc TEXT NOT NULL, payload_json TEXT NOT NULL,
+                        review_status TEXT NOT NULL DEFAULT 'pending')""")
+                    connection.execute("CREATE INDEX IF NOT EXISTS journal_session_time ON events(session_id, kind, frame)")
+                    connection.execute("INSERT OR IGNORE INTO sessions VALUES (:id,:camera_id,:location,:source,:model,:started_at,'running',NULL)", session)
+                    connection.execute("""CREATE TABLE IF NOT EXISTS session_countries (
+                        session_id TEXT PRIMARY KEY REFERENCES sessions(id), country TEXT NOT NULL)""")
+                    if session.get("country"):
+                        connection.execute("INSERT OR IGNORE INTO session_countries VALUES (?,?)",
+                                           (session["id"], session["country"]))
+                    connection.executemany("INSERT OR IGNORE INTO profiles VALUES (?,?)", self.journal_profiles.items())
+                    connection.executemany("""INSERT OR IGNORE INTO events
+                        (id,session_id,profile_version,kind,frame,video_seconds,processed_at_utc,payload_json)
+                        VALUES (?,?,?,?,?,?,?,?)""", self.journal_rows)
+                    if status:
+                        connection.execute("UPDATE sessions SET status=?,finished_at=? WHERE id=?",
+                                           (status, datetime.now(timezone.utc).isoformat(), session["id"]))
+            finally:
+                connection.close()
+            self.journal_rows.clear()
+            self.journal_profiles.clear()
+            if status:
+                self.journal_session = None
+        except (sqlite3.Error, OSError):
+            LOGGER.exception("Journal SQLite indisponible")
+
+    def journal_zone_visits(self, tracked, names, masks, visible, now):
+        previous = self.journal_zone_entries
+        active = {}
+        if tracked.tracker_id is not None and tracked.class_id is not None:
+            for zone, mask in masks.items():
+                for index in np.flatnonzero(mask):
+                    track = int(tracked.tracker_id[index])
+                    if track < 0:
+                        continue
+                    key = (zone, track)
+                    if key not in previous:
+                        category = canonical_class_name(names[int(tracked.class_id[index])])
+                        self.journal_event("zone_entry", {"zone": zone, "track_id": track, "class": category})
+                        active[key] = (now, category)
+                    else:
+                        active[key] = previous[key]
+        for (zone, track), (entered, category) in previous.items():
+            if (zone, track) not in active:
+                self.journal_event("zone_exit" if track in visible else "zone_track_lost",
+                                   {"zone": zone, "track_id": track, "class": category, "seconds": round(now - entered, 3)})
+        self.journal_zone_entries = active
+
     def write_processing_report(self):
         """Écrit un rapport lisible et exploitable à la fin d'une vidéo."""
         export_dir = Path(os.environ.get("TRICOLOR_EXPORT_DIR", "/data/outputs"))
@@ -1278,6 +1434,7 @@ class Demo(ctk.CTk):
                                "whole_frame_stop_alerts_enabled": bool(self.camera_stop_alerts_enabled.get()),
                                "whole_frame_stop_delay_seconds": float(self.stationary_alert_delay_var.get().replace(",", "."))},
             "class_detection_frames": dict(sorted(self.report_class_frames.items())),
+            "class_detection_minutes": self.report_class_minutes,
             "lines": line_metrics,
             "line_passages": self.report_line_passages,
             "zones": [
@@ -1305,6 +1462,15 @@ class Demo(ctk.CTk):
         stem = Path(str(self.source or "video")).stem[:80]
         destination = report_dir / f"{stem}_rapport_{stamp}.json"
         destination.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            ReportRepository(self.journal_path()).save(
+                destination, json.dumps(report, ensure_ascii=False),
+                (getattr(self, "journal_session", None) or {}).get("id"),
+            )
+        except (sqlite3.Error, OSError):
+            LOGGER.exception("Impossible d’enregistrer le rapport dans SQLite.")
+        self.journal_event("report", {"file": str(destination), "lines": line_metrics, "zones": report["zones"]})
+        self.flush_journal("completed")
         lines = [f"# Rapport de traitement — {report['source']}", "", f"- Profil : {report['zone_profile']}",
                  f"- Caméra / lieu : {report['camera_location'] or 'Non renseigné'}", f"- Début : {report['started_at'] or 'Non renseigné'}",
                  f"- Fin : {completed_at}", f"- Durée analysée : {report['duration_seconds']:.2f} s", f"- Images traitées : {report['processed_frames']}", "",
@@ -1670,6 +1836,7 @@ class Demo(ctk.CTk):
             "ZONE INTERDITE": ("Zone interdite", "warning"),
             "APPROCHE ZONE INTERDITE": ("Approche zone interdite", "zone-approach"),
             "SENS INVERSE": ("Sens inverse", "wrong_way"),
+            "MOUVEMENT INTERDIT": ("Mouvement interdit", "illegal-movement"),
             "ATTENTE MAXIMALE ATTEINTE": ("Attente maximale atteinte", "wait"),
             "RALENTISSEMENT PERSISTANT": ("Ralentissement persistant", "capacity-frame"),
         }.get(alert_type, (alert_type.capitalize(), "warning"))
@@ -2033,6 +2200,13 @@ class Demo(ctk.CTk):
             }
             self.count_line_classes = {name: set(values) for name, values in data.get("count_line_classes", {}).items() if name in self.count_lines}
             self.wrong_way_lines = set(data.get("wrong_way_lines", [])) & set(self.count_lines)
+            self.illegal_movements = {
+                (pair[0], pair[1]) for pair in (data.get("illegal_movements") or [])
+                if isinstance(pair, (list, tuple)) and len(pair) == 2
+                and all(isinstance(line, str) and line in self.count_lines for line in pair)
+                and pair[0] != pair[1]
+            }
+            self.movement_crossings.clear()
             calibration = data.get("speed_calibration") or {}
             self.speed_calibration = calibration if isinstance(calibration, dict) else {}
             self.speed_transform = None
@@ -2060,6 +2234,7 @@ class Demo(ctk.CTk):
             messagebox.showerror("Zones", str(exc))
 
     def reset(self):
+        self.flush_journal("interrupted")
         self.finish_alert_clips()
         self.clip_frames.clear()
         self.clip_slot = -1
@@ -2083,6 +2258,7 @@ class Demo(ctk.CTk):
         self.stationary_alerts = {}
         self.forbidden_zone_alerts = {}
         self.line_wrong_way_alerts = {}
+        self.movement_crossings.clear()
         self.zone_wait_alerts = {}
         self.speed_histories = {}
         self.track_speeds = {}
@@ -2243,6 +2419,7 @@ class Demo(ctk.CTk):
         self.report_event_history = []
         self.report_event_keys = set()
         self.report_class_frames = {}
+        self.report_class_minutes = {}
         self.report_zone_max = {}
         self.report_speed_sum = 0.0
         self.report_speed_samples = 0
@@ -2263,6 +2440,24 @@ class Demo(ctk.CTk):
                 messagebox.showerror("YOLO", str(exc))
                 return
         if self.tracker is None: self.tracker = sv.ByteTrack(track_activation_threshold=0.1)
+        self.journal_session = {
+            "country": os.environ.get("TRICOLOR_ANALYSIS_COUNTRY") or None,
+            "id": uuid.uuid4().hex,
+            "camera_id": os.environ.get("TRICOLOR_ANALYSIS_CAMERA_ID") or getattr(self, "telegram_camera_id", "") or None,
+            "location": self.camera_location_var.get().strip(),
+            "source": Path(str(self.source or "").split("?", 1)[0]).name if not self.is_live_source() else "live",
+            "model": Path(self.weights.get().strip()).name,
+            "started_at": datetime.now(timezone.utc).isoformat(),
+        }
+        self.journal_rows = []
+        self.journal_profiles = {}
+        self.journal_zone_entries = {}
+        self.journal_plate_reads = set()
+        self.journal_vehicle_tracks = set()
+        self.journal_profile_frame = None
+        self.journal_last_flush = time.monotonic()
+        self.journal_event("session_started", {})
+        self.flush_journal()
         if not self.running:
             self.running = True
             self.tick_job = self.after(1, self.tick)
@@ -2417,6 +2612,7 @@ class Demo(ctk.CTk):
             if report is not None:
                 self.status.set(f"Fin de la vidéo · rapport : {report.name}")
             elif self.is_live_source():
+                self.flush_journal("source_ended")
                 self.status.set("Flux terminé.")
             return
         self.index += 1
@@ -2532,6 +2728,22 @@ class Demo(ctk.CTk):
                 {int(track_id) for track_id in tracked.tracker_id if int(track_id) >= 0}
                 if tracked.tracker_id is not None else set()
             )
+            if getattr(self, "journal_session", None):
+                if tracked.tracker_id is not None and tracked.class_id is not None:
+                    for identifier, class_id in zip(tracked.tracker_id, tracked.class_id):
+                        track_id = int(identifier)
+                        if track_id < 0 or track_id in self.journal_vehicle_tracks:
+                            continue
+                        raw_class = str(predictions.names[int(class_id)])
+                        category = canonical_class_name(raw_class)
+                        if category in VEHICLES and len(self.journal_rows) < 1900:
+                            self.journal_event("vehicle_detection", {
+                                "track_id": track_id, "class": category,
+                                "class_id": int(class_id), "model_class": raw_class,
+                            })
+                            self.journal_vehicle_tracks.add(track_id)
+                journal_masks = {f"{direction}/{role}": mask for direction, roles in zone_masks.items() for role, mask in roles.items()}
+                self.journal_zone_visits(tracked, predictions.names, {**journal_masks, **custom_masks}, visible_track_ids, stationary_now)
             for event_key, alert in list(self.line_wrong_way_alerts.items()):
                 track_id = int(alert["track_id"])
                 if track_id in visible_track_ids:
@@ -2542,6 +2754,13 @@ class Demo(ctk.CTk):
                         alert["box"] = tracked.xyxy[int(matching[0])].tolist()
                 elif now - float(alert.get("last_seen", now)) > 2.0:
                     self.line_wrong_way_alerts.pop(event_key, None)
+            if self.illegal_movements:
+                self.movement_crossings = {
+                    track: crossings for track, crossings in self.movement_crossings.items()
+                    if track in active_track_ids or now - crossings["last_seen"] <= 2
+                }
+                for track in active_track_ids & self.movement_crossings.keys():
+                    self.movement_crossings[track]["last_seen"] = now
             for name, counter in self.line_counters.items():
                 line_tracks = tracked
                 allowed = self.count_line_classes.get(name)
@@ -2562,7 +2781,16 @@ class Demo(ctk.CTk):
                             canonical_class_name(predictions.names[int(line_tracks.class_id[index])])
                             if line_tracks.class_id is not None else ""
                         )
-                        self.video_layers.cross(stationary_now, int(line_tracks.tracker_id[index]), name, category)
+                        track_id = int(line_tracks.tracker_id[index])
+                        self.video_layers.cross(stationary_now, track_id, name, category)
+                        direction = "in" if crossed_in[index] else "out"
+                        if self.illegal_movements and track_id >= 0 and category in VEHICLES:
+                            self.check_illegal_movement(track_id, name, category, line_tracks.xyxy[index], now)
+                        self.journal_event("line_crossing", {"line": name, "direction": direction, "track_id": track_id,
+                                                             "class": category, "speed_kmh": self.track_speeds.get(track_id),
+                                                             "class_id": int(line_tracks.class_id[index]) if line_tracks.class_id is not None else None,
+                                                             "model_class": str(predictions.names[int(line_tracks.class_id[index])]) if line_tracks.class_id is not None else None,
+                                                             "wrong_way": checks_direction and direction != expected_direction})
                 if not self.is_live_source():
                     for direction, mask in (("in", crossed_in), ("out", crossed_out)):
                         for detection_index in np.flatnonzero(mask):
@@ -2887,7 +3115,8 @@ class Demo(ctk.CTk):
                     self.slowdowns.overlay(image, heat_opacity)
                 icon_alerts = [
                     *((alert, "stop") for alert in self.stationary_alerts.values()),
-                    *((alert, "wrong_way") for alert in self.line_wrong_way_alerts.values()),
+                    *((alert, self.crop_alert_style(alert.get("type"))[1])
+                      for alert in self.line_wrong_way_alerts.values()),
                     *((alert, "warning") for alert in self.forbidden_zone_alerts.values()
                       if alert.get("type") == "ZONE INTERDITE"),
                 ]
@@ -3176,11 +3405,26 @@ class Demo(ctk.CTk):
                             self.event_snapshot_files.pop(oldest, None)
                     if event_key and event_key not in self.report_event_keys:
                         self.report_event_keys.add(event_key)
-                        self.report_event_history.append(dict(alert))
+                        self.report_event_history.append({
+                            **alert, "video_seconds": (self.index - 1) / max(self.fps, 1)
+                            if not self.is_live_source() else None,
+                        })
+                        self.journal_event("alert", dict(alert))
+                    track_id = alert.get("track_id")
+                    if getattr(self, "journal_session", None) and event_key and track_id is not None and event_key not in self.journal_plate_reads:
+                        plate_label = self.plate_ocr.label(int(track_id))
+                        if plate_label.startswith("Plaque : "):
+                            self.journal_plate_reads.add(event_key)
+                            self.journal_event("plate_read", {"event_key": event_key, "track_id": int(track_id),
+                                                              "ocr_text": plate_label.removeprefix("Plaque : "),
+                                                              "image_file": self.event_snapshot_files.get(event_key)})
                 for class_id in tracked.class_id if tracked.class_id is not None else []:
                     class_name = str(predictions.names[int(class_id)]).lower().strip()
                     class_name = {"camion": "truck", "motorbike": "motorcycle", "moto": "motorcycle", "bike": "motorcycle", "men": "person"}.get(class_name, class_name)
                     self.report_class_frames[class_name] = self.report_class_frames.get(class_name, 0) + 1
+                    minute = int(max(0, self.index - 1) / max(self.fps, 1) // 60) * 60
+                    counts = self.report_class_minutes.setdefault(minute, {})
+                    counts[class_name] = counts.get(class_name, 0) + 1
                 self.report_object_peak = max(self.report_object_peak, int(len(tracked)))
                 for zone_name, metric in self.custom_zone_metrics.items():
                     self.report_zone_max[zone_name] = max(self.report_zone_max.get(zone_name, 0), int(metric.vehicle_count))
@@ -3218,6 +3462,9 @@ class Demo(ctk.CTk):
                 self.frame = image
             if self.writer is not None:
                 self.writer.write(self.render_zones(image.copy()))
+            if time.monotonic() - getattr(self, "journal_last_flush", time.monotonic()) >= 2:
+                self.flush_journal()
+                self.journal_last_flush = time.monotonic()
             elapsed = max(time.perf_counter() - tick_started, 1e-6)
             self.processing_fps = 1.0 / elapsed
             self.report_fps_sum += self.processing_fps
@@ -3659,6 +3906,7 @@ class Demo(ctk.CTk):
         return image
 
     def close(self):
+        self.flush_journal("interrupted")
         self.plate_ocr.close()
         self.pause()
         self.telegram_worker_stop.set()

@@ -6,8 +6,21 @@
       return localName(left)===localName(right);
     }
 
+    function feedForCamera(camera, data) {
+      if (camera.id === "__active__") return data.active || null;
+      const feeds = [...(data.feeds || []), data.active].filter(Boolean);
+      const direct = feeds.filter(feed => feed.camera_id && String(feed.camera_id) === String(camera.id));
+      if (direct.length) return direct.reduce((latest, feed) =>
+        Number(feed.updated_at || 0) > Number(latest.updated_at || 0) ? feed : latest);
+      const cameras = data.allCameras || data.cameras || [];
+      if (cameras.filter(item => sameSource(item.source, camera.source)).length !== 1) return null;
+      const legacy = feeds.filter(feed => !feed.camera_id && sameSource(feed.source, camera.source));
+      return legacy.length === 1 ? legacy[0] : null;
+    }
+
     function cameraState(camera,active,fallbackThreshold){
-      const sameFeed=!!active&&(sameSource(camera.source,active.source)||camera.id==='__active__'||String(camera.id)===String(active.camera_id));
+      const sameFeed=!!active&&(camera.id==='__active__'||(active.camera_id
+        ? String(camera.id)===String(active.camera_id) : sameSource(camera.source,active.source)));
       const fresh=sameFeed&&Number.isFinite(Number(active.updated_at))&&(Date.now()/1000-Number(active.updated_at)<8);
       if(!fresh)return {level:'unknown',label:'Aucune donnée récente',vehicles:null,alerts:0};
       const vehicleThreshold=Number(active.camera_vehicle_threshold)||Number(camera.camera_vehicle_threshold)||fallbackThreshold;
@@ -37,5 +50,5 @@
       return {level:'normal',label:'Trafic sous le seuil',vehicles,alerts};
     }
     const iconFile = key => key === "stop" ? "map-stop" : key === "slowdown" ? "capacity-frame" : key;
-  window.trafficCameraAlerts = {sameSource, cameraState, iconFile};
+  window.trafficCameraAlerts = {sameSource, feedForCamera, cameraState, iconFile};
 })();
