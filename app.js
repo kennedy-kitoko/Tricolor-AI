@@ -120,7 +120,7 @@ if ('IntersectionObserver' in window && !window.matchMedia('(prefers-reduced-mot
       else target.pause();
     });
   }, {threshold:.28});
-  Object.values(videoEls).forEach(el => {el.muted=true;videoObserver.observe(el)});
+  Object.values(videoEls).filter(Boolean).forEach(el => {el.muted=true;videoObserver.observe(el)});
 }
 
 const cityHeroVideo = document.getElementById('city-hero-video');
@@ -133,5 +133,5 @@ if (cityHeroVideo && cityHeroToggle) {
   }
   cityHeroToggle.hidden = false;
   cityHeroToggle.addEventListener('click', () => setCityHeroPlaying(!cityHeroVideo.hasAttribute('src')));
-  setCityHeroPlaying(!window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  setCityHeroPlaying(!cityHeroVideo.hasAttribute('data-poster-first') && !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 }

@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#071824">
+  <meta name="description" content="Traffic AI : logiciel local de configuration boosté par l’IA, détection du trafic, alertes Telegram pour véhicules immobilisés et zones interdites, et coordination adaptative des feux.">
+  <meta property="og:title" content="Traffic AI — Des intersections qui observent, s'adaptent et communiquent">
+  <meta property="og:description" content="Logiciel Traffic AI boosté par l’IA : analyse vidéo, alertes Telegram et coordination adaptative du trafic, avec des données routières de la RDC.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="assets/traffic-ai-logo.svg?v=2" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="traffic-theme.css?v=city-hero-1">
+  <link rel="stylesheet" href="brand-logo.css">
+  <link rel="stylesheet" href="traffic-software.css">
+  <link rel="stylesheet" href="intersection-demo.css">
+  <title>Régulation adaptative · Traffic AI</title>
+  <style>
+    .observer-images { display: grid; gap: 10px; margin-top: 16px; }
+    .observer-images img { display: block; width: 100%; height: auto; border-radius: 8px; }
+  </style>
+<link rel="stylesheet" href="video-posters.css?v=hero-height-original">
+<script src="video-posters.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#contenu">Aller au contenu</a>
+  <div class="top-strip"><span class="live-dot"></span> RECHERCHE & DÉVELOPPEMENT <span class="top-strip-sep">/</span> DONNÉES ROUTIÈRES RÉELLES DE LA RDC</div>
+  <header class="site-header" id="haut">
+    <div class="nav container">
+      <a class="brand" href="/" aria-label="Traffic AI, accueil">
+        <img src="assets/traffic-ai-logo.svg?v=2" alt="Logo Traffic AI : feu tricolore encadré" width="36" height="62">
+        <span class="brand-copy"><strong>Traffic <em>AI</em></strong><small>ROBOT-ROULAGE-AI</small></span>
+      </a>
+      <button class="menu-toggle" id="menuToggle" type="button" aria-expanded="false" aria-controls="mainNav" aria-label="Ouvrir le menu"><span></span><span></span><span></span></button>
+      <nav class="main-nav" id="mainNav" aria-label="Navigation principale">
+        <a href="/#applications">Accueil</a><a href="#probleme">Congestion</a><a href="#carrefour-camera">Carrefour</a><a href="#coordination">Coordination</a><a href="#traffic-protocol">Protocole</a>
+      </nav>
+      <a class="btn btn-small btn-mint nav-cta" href="https://platform.ultralytics.com/kennedy-kitoko/datasets/robot-roulage-ai" rel="noopener noreferrer" target="_blank">Explorer le dataset <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+
+  <main id="contenu">
+    <section class="city-hero hero-wide" aria-labelledby="hero-title">
+      <div class="city-hero-media" style="background:url('assets/molard-bandeau.webp') center/cover no-repeat" aria-hidden="true">
+        <iframe id="city-hero-video" data-poster-first title="Démonstration vidéo Traffic AI" tabindex="-1"
+          data-src="https://www.youtube-nocookie.com/embed/W1xaCbhY2cA?autoplay=1&amp;mute=1&amp;loop=1&amp;playlist=W1xaCbhY2cA&amp;controls=0&amp;playsinline=1"
+          allow="autoplay; encrypted-media" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+      </div>
+      <div class="container city-hero-content">
+        <p class="city-hero-kicker">TRAFFIC AI · SMART CITY</p>
+        <h1 id="hero-title">Feux tricolores adaptatifs coordonnés à l’échelle d’une ville</h1>
+        <p class="city-hero-lead">Analysez la circulation, détectez les situations à risque et supervisez les caméras de la ville sur une même carte.</p>
+        <div class="city-hero-actions">
+          <a class="btn city-hero-primary" href="#demonstrations">Voir les démonstrations</a>
+          <a class="btn city-hero-secondary" href="#solution">Découvrir Traffic AI <span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+      <button class="city-hero-toggle" id="city-hero-toggle" type="button" hidden>Lire la vidéo de fond</button>
+    </section>
+
+    <section class="problem section" id="probleme" aria-labelledby="problem-title"><div class="container">
+      <div class="section-heading centered"><p class="kicker">01 / LE CONSTAT</p><h2 id="problem-title">Kinshasa ne manque pas de routes. <span>Elle a besoin de meilleures décisions.</span></h2><p>La congestion, les longues attentes et les mouvements de trafic déséquilibrés exposent les limites d'une régulation qui ne tient pas compte de la situation réelle.</p></div>
+      <div class="problem-grid">
+        <article class="photo-story"><div class="photo-wrap"><img src="assets/congestion.jpg" alt="Congestion routière dense à Kinshasa" loading="lazy"><span class="photo-label"><span class="live-dot red"></span> CONGESTION RÉELLE</span></div><div class="story-text"><h3>Des embouteillages qui se propagent</h3><p>Lorsqu'une intersection est saturée, l'effet se répercute sur les rues voisines. La priorité ne peut plus être décidée par un seul carrefour isolé.</p></div></article>
+        <article class="photo-story"><div class="photo-wrap"><img src="assets/robot-roulage.jpg" alt="Robot roulage installé en RDC, près de commerces" loading="lazy"><span class="photo-label">ROBOT ROULAGE / RDC</span></div><div class="story-text"><h3>Au-delà d'un feu tricolore en forme de robot</h3><p>Le défi est de passer de cycles fixes à une régulation appuyée sur l'observation du trafic et la coordination entre carrefours.</p></div></article>
+      </div>
+      <div class="problem-note"><div class="note-icon">!</div><p><strong>Défis que Traffic AI cherche à résoudre :</strong> disposer de caméras exploitables pour estimer la circulation, dépasser la logique des cycles fixes et permettre aux intersections de partager des informations. L'équipement réel de chaque robot devra être audité avant intégration.</p></div>
+    </div></section>
+
+    <section class="traffic-video-showcase" aria-label="Feux tricolores adaptatifs coordonnés à l’échelle d’une ville" style="width:min(92%,1200px);margin:24px auto">
+      <button type="button" class="traffic-video-poster" aria-label="Lire la vidéo sur les feux adaptatifs"><img src="assets/molard-alerte-affiche.webp" alt="" loading="lazy"><span aria-hidden="true">▶ Lire la vidéo</span></button>
+      <p><a href="https://www.youtube.com/watch?v=W1xaCbhY2cA" target="_blank" rel="noopener noreferrer">Ouvrir la vidéo sur YouTube ↗</a></p>
+    </section>
+
+    <section class="solution section" id="solution" aria-labelledby="solution-title"><div class="container">
+      <div class="section-heading row-between"><div><p class="kicker">02 / NOTRE RÉPONSE</p><h2 id="solution-title">Trois capacités. <span>Une ville coordonnée.</span></h2></div><p class="subtle max-w">Traffic AI est conçu comme une architecture complète de perception, de décision, de communication et de sécurité — pas seulement un détecteur d'objets.</p></div>
+      <div class="pillar-grid">
+        <article class="pillar"><span class="pillar-number">01</span><div class="pillar-icon">◎</div><h3>Observer.</h3><p>Des caméras et des modèles de vision estiment les véhicules, les arrivées, les files d'attente et l'occupation des voies.</p><div class="observer-images"><a href="assets/observer-molard.webp"><img src="assets/observer-molard.webp" width="1255" height="712" alt="Véhicules et piétons détectés au rond-point Molard" loading="lazy"></a><a href="assets/observer-files.webp"><img src="assets/observer-files.webp" width="1255" height="700" alt="Détection des véhicules dans une file de circulation à Kinshasa" loading="lazy"></a></div></article>
+        <article class="pillar"><span class="pillar-number">02</span><div class="pillar-icon">⟲</div><h3>S'adapter.</h3><p>La simulation compare les phases selon le nombre de véhicules en file et leur attente moyenne. À chaque nouveau vert, le minimum est calculé selon le nombre de véhicules à l’arrêt sur les voies servies, entre 8 et 30 secondes, ou fixé à 15 secondes en mode fixe.</p><div class="mini-visual visual-signal"><div class="traffic-signal"><span class="red-light"></span><span class="yellow-light"></span><span class="green-light"></span></div><div class="signal-wave"><i></i><i></i><i></i><i></i><i></i></div><small>DÉCISION ADAPTATIVE</small></div><p>Après ce minimum, le contrôleur réévalue le trafic toutes les 5 secondes. Le vert peut être prolongé jusqu’à 60 secondes. Chaque changement passe par 5 secondes de jaune. Une phase devient prioritaire si un véhicule a attendu trois changements de phase ou si l’attente moyenne de sa file atteint 60 secondes.</p><p><a class="text-link" href="#carrefour-camera">Tester le contrôle des phases →</a></p></article>
+        <article class="pillar"><span class="pillar-number">03</span><div class="pillar-icon">⌁</div><h3>Communiquer.</h3><p>Chaque carrefour tient compte des arrivées attendues et de la capacité des voies suivantes, pour éviter de déplacer l'embouteillage.</p><div class="mini-visual visual-network"><svg viewBox="0 0 290 115" aria-hidden="true"><path d="M45 60 L120 25 L197 75 L263 38 M120 25 L175 17 L263 38 M45 60 L125 100 L197 75"/><circle cx="45" cy="60" r="9"/><circle cx="120" cy="25" r="9"/><circle cx="197" cy="75" r="9"/><circle cx="263" cy="38" r="9"/><circle cx="125" cy="100" r="9"/><circle cx="175" cy="17" r="6"/></svg><i>RÉSEAU URBAIN</i></div></article>
+      </div>
+      <div class="architecture"><div class="architecture-title"><span class="small-pill">ARCHITECTURE PROPOSÉE</span><h3>De l'image à la décision</h3></div><div class="architecture-flow"><div><strong>01</strong><span>Caméras</span></div><b>→</b><div><strong>02</strong><span>YOLO + suivi</span></div><b>→</b><div><strong>03</strong><span>État du trafic</span></div><b>→</b><div><strong>04</strong><span>Décision sécurisée</span></div><b>→</b><div><strong>05</strong><span>Coordination</span></div></div><p>En cas de panne ou de perte de communication, un mode de fonctionnement local sûr doit être prévu et testé.</p></div>
+    </div></section>
+
+    <section class="section" id="carrefour-camera" aria-labelledby="intersection-title">
+      <div class="container">
+        <div class="section-heading">
+          <p class="kicker">RÉGULATION ADAPTATIVE</p>
+          <h2 id="intersection-title">Contrôle des phases d’un carrefour</h2>
+          <p class="subtle">Explorez la simulation et observez comment les phases évoluent selon les conditions de circulation.</p>
+        </div>
+        <iframe id="intersection-phases-demo" src="intersection-phases.html" title="Simulation interactive du contrôle des phases d’un carrefour" loading="lazy" style="display:block;width:100%;height:740px;border:0;border-radius:12px"></iframe>
+        <p><a class="text-link" href="intersection-phases.html">Ouvrir la simulation en pleine page →</a></p>
+      </div>
+    </section>
+    
+    <section class="coordination section" id="coordination" aria-labelledby="coordination-title">
+      <div class="container">
+        <div class="section-heading"><h2 id="coordination-title">Du carrefour isolé <span>au réseau coordonné.</span></h2></div>
+        <iframe id="coordination-demo" src="coordination-entre-carrefours.html" title="Simulation de coordination entre carrefours" loading="lazy" style="display:block;width:100%;height:880px;border:0;border-radius:12px"></iframe>
+        <p><a class="text-link" href="coordination-entre-carrefours.html">Ouvrir la simulation en pleine page →</a></p>
+      </div>
+    </section>
+
+    <section class="section traffic-protocol-section" id="traffic-protocol" data-phase-controls-first data-hide-rule-animation aria-labelledby="protocol-title">
+      <div class="container">
+        <p class="kicker">TRAFFIC PROTOCOL / LES RÈGLES DE DÉCISION</p>
+        <div class="section-heading"><h2 id="protocol-title">Une décision adaptative.<br><span>Des règles explicites.</span></h2><p class="subtle">Traffic AI propose des préférences de phase. Le protocole vérifie les contraintes, peut imposer un maintien ou une priorité, et encadre la phase finalement appliquée.</p></div>
+        <div class="protocol-table-wrap"><table class="protocol-table"><caption>Fonctionnement dans notre configuration expérimentale</caption><thead><tr><th scope="col">Règle</th><th scope="col">Fonctionnement</th></tr></thead><tbody>
+          <tr><th scope="row">Vert minimum</th><td>Une phase reste verte au moins <strong>15 secondes</strong> avant de pouvoir être interrompue.</td></tr>
+          <tr><th scope="row">Contrôle périodique</th><td>Après le minimum, le système examine la situation à intervalles de <strong>5 secondes</strong>.</td></tr>
+          <tr><th scope="row">Prolongation</th><td>Si la phase actuelle est conservée, son compteur de vert continue : <strong>il ne revient pas à zéro</strong>.</td></tr>
+          <tr><th scope="row">Vert maximum</th><td>À <strong>60 secondes de vert continu</strong>, la phase actuelle ne peut plus être prolongée. Une extension de cinq secondes qui dépasserait cette limite est exclue.</td></tr>
+          <tr><th scope="row">Transition jaune</th><td>Un changement de phase déclenche <strong>5 secondes de jaune</strong> avant le nouveau vert. Le jaune ne compte pas comme du vert.</td></tr>
+          <tr><th scope="row">Priorité contre la famine</th><td>Après le vert minimum, une direction concurrente avec au moins un véhicule en file et une <strong>attente moyenne observée d’au moins 60 secondes</strong> peut devenir prioritaire. La plus retardée est retenue, puis la taille de la file départage les égalités.</td></tr>
+          <tr><th scope="row">Masque des phases</th><td>Les phases interdites dans l’état courant sont exclues avant la sélection finale ; les probabilités restantes sont renormalisées.</td></tr>
+          <tr><th scope="row">Hystérésis</th><td>Une marge de <strong>0,10</strong> évite un changement non obligatoire pour une faible différence entre les probabilités de la phase proposée et de la phase actuelle.</td></tr>
+          <tr><th scope="row">Inférence sur événement — option</th><td>Le modèle est consulté lorsque la demande le justifie ; sinon, la phase peut être maintenue sans nouvel appel. Cette option est <strong>désactivée par défaut</strong> dans la configuration de référence. Les priorités obligatoires et le maximum de vert restent applicables.</td></tr>
+        </tbody></table></div>
+        <div class="traffic-protocol"><h3>Exemple : un vert nord–sud depuis 10 secondes</h3><p>Le protocole maintient la phase jusqu’au minimum de <strong>15 secondes</strong>. Ensuite, Traffic AI peut proposer de la conserver ou de choisir une autre phase admissible. Une conservation prolonge le vert jusqu’au prochain contrôle, sans remettre le compteur à zéro. Si une direction concurrente atteint le seuil d’attente avec une file présente, elle peut recevoir la priorité ; à <strong>60 secondes</strong>, le vert actuel ne peut plus être prolongé.</p><p>La règle de priorité utilise une attente moyenne : elle ne garantit pas que chaque véhicule sera servi avant 60 secondes. Ces durées décrivent une configuration expérimentale ; leur adaptation à un carrefour exige la vérification de ses mouvements et de ses transitions.</p></div>
+      </div>
+    </section>
+
+    <section class="section" id="vehicule-arrete" aria-labelledby="incident-title">
+      <div class="container">
+        <div class="section-heading">
+          <p class="kicker">SURVEILLANCE DU TRAFIC</p>
+          <h2 id="incident-title">Accident, panne ou arrêt imprévu ? Le système donne l’alerte.</h2>
+          <p class="subtle">Choisissez un scénario pour observer les alertes simulées : embouteillage, excès de vitesse, accident, chaussée dégradée, contresens ou véhicule immobilisé. Le mode Alterner présente les scénarios à tour de rôle.</p>
+        </div>
+        <iframe src="simulation-trafic-cameras.html?v=surveillance-animation-v2" title="Simulation des alertes routières par caméra" loading="lazy" style="display:block;width:100%;height:clamp(440px,48vw,730px);border:0;border-radius:12px"></iframe>
+        <p><a class="text-link" href="simulation-trafic-cameras.html">Ouvrir la simulation en pleine page →</a></p>
+        <details class="research-note" id="securisation-optionnelle">
+          <summary>Options de sécurisation du carrefour</summary>
+          <ul>
+            <li><strong>Contresens.</strong> Renforcer la signalisation et le marquage du sens autorisé. Traffic AI peut signaler un contresens pour vérification par un opérateur.</li>
+            <li><strong>Franchissement au rouge.</strong> Étudier la visibilité des feux et des lignes d’arrêt, puis faire vérifier les franchissements signalés par les agents habilités.</li>
+            <li><strong>Accident ou panne.</strong> Vérifier l’alerte sur la vidéo, signaler la voie obstruée et orienter les équipes vers le site. Les agents sur place peuvent baliser la zone et organiser une déviation.</li>
+          </ul>
+          <p>Les aménagements sont des options à étudier avec le gestionnaire de voirie. Les alertes fournissent le contexte nécessaire à l’intervention humaine.</p>
+          <figure style="margin:1.25rem 0 0">
+            <figcaption>Dispositif de contrôle d’accès à pointes · photos de référence</figcaption>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;margin-top:12px">
+              <a href="assets/dispositif-acces-1.jpg"><img src="assets/dispositif-acces-1.jpg" alt="Modules jaunes et noirs en atelier" loading="lazy" decoding="async" style="display:block;width:100%;aspect-ratio:4/3;object-fit:contain;background:#151515"></a>
+              <a href="assets/dispositif-acces-2.jpg"><img src="assets/dispositif-acces-2.jpg" alt="Gros plan du dispositif" loading="lazy" decoding="async" style="display:block;width:100%;aspect-ratio:4/3;object-fit:contain;background:#151515"></a>
+              <a href="assets/dispositif-acces-3.jpg"><img src="assets/dispositif-acces-3.jpg" alt="Dispositif à une entrée contrôlée" loading="lazy" decoding="async" style="display:block;width:100%;aspect-ratio:4/3;object-fit:contain;background:#151515"></a>
+              <a href="assets/dispositif-acces-4.jpg"><img src="assets/dispositif-acces-4.jpg" alt="Vue de profil du dispositif" loading="lazy" decoding="async" style="display:block;width:100%;aspect-ratio:4/3;object-fit:contain;background:#151515"></a>
+            </div>
+          </figure>
+        </details>
+      </div>
+    </section>
+
+    <section class="demos container" id="demonstrations" aria-labelledby="demo-title">
+      <div class="section-heading row-between"><div><p class="kicker">À LA UNE / DÉMONSTRATIONS</p><h2 id="demo-title">Voir le projet <span>en action</span></h2></div><p class="subtle max-w">Une vidéo réellement traitée par notre application et une animation conceptuelle du réseau coordonné.</p></div>
+      <div class="demo-grid">
+        <article class="demo-card"><div class="demo-info"><div><p class="kicker">VIDÉO ANNOTÉE / PROTOTYPE</p><h3>Détection et analyse du trafic</h3><p>Lecture intégrée à la page</p></div></div><iframe src="https://www.youtube-nocookie.com/embed/W1xaCbhY2cA?playsinline=1" title="Vidéo annotée du prototype Traffic AI" loading="lazy" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen style="display:block;width:100%;aspect-ratio:16/9;border:0"></iframe></article>
+        <article class="demo-card"><div class="demo-info"><div><p class="kicker">SIMULATION CONCEPTUELLE · 02 / COORDINATION</p><h3>Coordination à l’échelle de la ville</h3><p>Visualisation de la communication entre intersections.</p><a class="text-link" href="animation-coordination-ville.html">Ouvrir l’animation en pleine page →</a></div></div><iframe id="city-coordination-demo" src="animation-coordination-ville.html" title="Animation de coordination à l’échelle de la ville" loading="lazy" style="display:block;width:100%;height:720px;border:0"></iframe></article>
+      </div>
+    </section>
+
+    <section class="vision section" id="vision" aria-labelledby="vision-title"><div class="container"><div class="vision-grid"><div><p class="kicker">06 / OBJECTIF À LONG TERME</p><h2 id="vision-title">Une infrastructure plus intelligente, <span>carrefour après carrefour.</span></h2><p>Notre ambition est de construire une plateforme de régulation universelle, capable de fonctionner avec différents équipements et de passer d'une intersection pilote à un corridor, puis à l'échelle d'une ville.</p><a class="btn btn-mint" href="/#dataset">Découvrir les données <span>→</span></a></div><div class="vision-list"><div><span>01</span><p>Réduire les embouteillages, les files d'attente et les arrêts inutiles.</p></div><div><span>02</span><p>Anticiper les flux provenant des carrefours voisins, sans saturer les voies suivantes.</p></div><div><span>03</span><p>Assurer une régulation locale sûre même en cas de perte de communication.</p></div><div><span>04</span><p>S'adapter aux routes, aux feux tricolores et, si possible, aux robots de régulation.</p></div><div><span>05</span><p>Mesurer l'effet réel sur les temps d'attente, les débits et la sécurité.</p></div></div></div><div class="research-note">Ces bénéfices sont des objectifs de recherche et de développement à valider expérimentalement. Aucun gain chiffré de réduction des embouteillages n'est revendiqué à ce stade.</div></div></section>
+  </main>
+
+  <footer class="footer"><div class="container footer-main"><div class="footer-brand"><img src="assets/traffic-ai-logo.svg?v=2" width="45" height="72" alt="Logo Traffic AI : feu tricolore encadré"><div><strong>Traffic <em>AI</em></strong><span>Des routes réelles. Des données réelles.<br>Une IA pour une circulation plus intelligente.</span></div></div><div class="footer-links"><a href="#haut">Retour en haut ↑</a><a href="https://platform.ultralytics.com/kennedy-kitoko/datasets/robot-roulage-ai" target="_blank" rel="noopener noreferrer">Dataset Ultralytics ↗</a></div></div><div class="container footer-bottom"><span>Projet Traffic AI / ROBOT-ROULAGE-AI · RDC · 2026</span><span>Site vitrine de recherche · Démonstrations illustratives</span></div></footer>
+
+  <dialog class="video-modal" id="videoDialog" aria-label="Lecture d'une démonstration"><div class="dialog-header"><div><strong id="dialogTitle">Démonstration Traffic AI</strong><small id="dialogSubtitle">Animation illustrative</small></div><button class="dialog-close" type="button" id="closeDialog" aria-label="Fermer la vidéo">×</button></div><video id="dialogVideo" controls playsinline></video><p>Les vidéos intégrées sont des visualisations illustratives. Utilisez « Utiliser ma vidéo » pour charger temporairement vos propres fichiers dans ce navigateur, sans transfert vers un serveur.</p></dialog>
+  <script src="app.js?v=video-posters-1" defer></script>
+  <script src="traffic-content.js?v=video-placement-1" defer></script>
+  <script src="adaptive-scenarios.js?v=alertes-cameras-1" defer></script>
+  <script>
+    for (const phaseFrame of document.querySelectorAll('#intersection-phases-demo, #coordination-demo, #city-coordination-demo')) {
+    phaseFrame.addEventListener('load', () => {
+      const body = phaseFrame.contentDocument?.body;
+      if (!body) return;
+      const resize = () => { phaseFrame.style.height = Math.ceil(body.getBoundingClientRect().height) + 'px'; };
+      new ResizeObserver(resize).observe(body);
+      resize();
+    });
+    }
+  </script>
+</body>
+</html>

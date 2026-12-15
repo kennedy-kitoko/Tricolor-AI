@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Intersection – contrôle de phases</title>
+<style>
+:root{--bg:#0f1214;--card:#1a1d20;--g:#8fe02f;--tx:#eef1ee;--mu:#9aa3a0;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 450px;gap:14px;padding:12px;max-width:1300px;margin:auto;align-items:start}
+@media(max-width:900px){.wrap{grid-template-columns:1fr}}
+canvas{width:100%;height:auto;display:block;border-radius:12px;background:#101416}
+.panel{display:flex;flex-direction:column;gap:10px;min-width:0}
+.card{background:var(--card);border:1px solid rgba(255,255,255,.07);border-radius:12px;padding:10px 12px}
+.big{font-size:22px;font-weight:700}.mu{color:var(--mu);font-size:12.5px}
+.bar{position:relative;height:10px;background:#2a2e31;border-radius:6px;margin:10px 0 4px}
+.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:var(--g)}
+.bar b{position:absolute;top:-3px;width:2px;height:16px;background:#e5e8e5}
+.chips{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.chip{border:1.5px solid rgba(255,255,255,.1);border-radius:10px;padding:7px 9px;background:#1a1d20;transition:.2s}
+.chip.a{border-color:var(--g);box-shadow:0 0 14px rgba(143,224,47,.35)}
+.chip.y{border-color:#f3c316;box-shadow:0 0 14px rgba(243,195,22,.3)}
+.chip.p{border-style:dashed;border-color:#f3c316}
+.chip .c{font-weight:700;font-size:16px}.chip .pb{height:4px;background:#2a2e31;border-radius:3px;margin-top:5px}.chip .pb i{display:block;height:100%;background:var(--g);border-radius:3px}
+.rule{display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding:6px 9px;border:1px solid transparent;border-radius:9px;transition:.25s}
+.rule.on{border-color:var(--g);background:rgba(143,224,47,.12);box-shadow:0 0 12px rgba(143,224,47,.3)}
+.rule .n{font-weight:600}.rule .s{color:var(--mu);font-size:12.5px;text-align:right}.rule.on .s{color:var(--g)}.rule .d{grid-column:1/-1;color:var(--mu);font-size:12px}
+.ctl{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+button{background:#25292c;color:var(--tx);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:5px 10px;cursor:pointer;font:inherit}
+button.on{background:var(--g);color:#10140c;border-color:var(--g);font-weight:700}
+#log{font:12px/1.5 ui-monospace,Menlo,monospace;color:var(--mu);max-height:118px;overflow:hidden}
+</style>
+</head>
+<body>
+<div class="wrap">
+<canvas id="c"></canvas>
+<div class="panel">
+ <div class="card"><div class="mu">Phase active</div><div class="big" id="ph">—</div><div id="st" class="mu"></div>
+  <div class="bar"><i id="bg"></i><b id="mk"></b><b style="left:calc(100% - 2px)"></b></div>
+  <div class="mu" style="display:flex;justify-content:space-between"><span>0 s</span><span id="mn"></span><span>max 60 s</span></div>
+  <div class="mu" id="minBasis" style="margin-top:5px"></div>
+  <div style="margin-top:6px">Règle animée : <b id="ar" style="color:var(--g)">—</b></div></div>
+ <div class="chips" id="chips"></div>
+ <div class="card ctl"><span class="mu">Vitesse</span><span id="sp"></span>
+  <label style="margin-left:auto">Attente ÷ <input type="range" id="dv" min="2" max="30" value="15" style="width:80px;vertical-align:middle"> <b id="dvv">15</b></label>
+  <label><input type="checkbox" id="ad" checked> Logique adaptative</label>
+  <label><input type="checkbox" id="dm" checked> Vert min. dynamique</label>
+  <label>× <input type="range" id="hh" min="1" max="3" step="0.5" value="1" style="width:70px;vertical-align:middle"> <b id="hhv">1</b> s/voiture</label>
+  <label><input type="checkbox" id="inf"> Inférence sur événement</label></div>
+ <div class="card" style="padding:6px" id="rules"></div>
+ <div class="card"><div class="mu">Journal</div><div id="log"></div></div>
+</div>
+</div>
+<script>
+const $=s=>document.querySelector(s),S=700,C=350,ARM=350,STOP=ARM-80;
+const cv=$('#c'),ctx=cv.getContext('2d'),dpr=Math.min(window.devicePixelRatio||1,2);
+cv.width=cv.height=S*dpr;ctx.scale(dpr,dpr);
+const rr=(x,y,w,h,r)=>{ctx.beginPath();ctx.roundRect(x,y,w,h,r);};
+const clamp=x=>Math.max(0,Math.min(1,x));
+const PH=[{c:'ETWT',n:'Est–Ouest · tout droit',ap:[2,0],l:'T'},{c:'NTST',n:'Nord–Sud · tout droit',ap:[1,3],l:'T'},
+          {c:'ELWL',n:'Est–Ouest · tourne-à-gauche',ap:[2,0],l:'L'},{c:'NLSL',n:'Nord–Sud · tourne-à-gauche',ap:[1,3],l:'L'}];
+const serves=(p,r,l)=>PH[p].ap.includes(r)&&PH[p].l===l;
+const COL={g:'#52e05a',y:'#f3c316',r:'#e5483d'};
+
+// ---------- trajectoires (0=Ouest,1=Nord,2=Est,3=Sud) ----------
+function buildPath(r,m){
+  let pts=[];
+  const line=(x0,y0,x1,y1)=>{const n=Math.max(1,Math.ceil(Math.hypot(x1-x0,y1-y0)/6));for(let i=pts.length?1:0;i<=n;i++)pts.push([x0+(x1-x0)*i/n,y0+(y1-y0)*i/n]);};
+  const quad=(a,b,c)=>{for(let i=1;i<=24;i++){const t=i/24,u=1-t;pts.push([u*u*a[0]+2*u*t*b[0]+t*t*c[0],u*u*a[1]+2*u*t*b[1]+t*t*c[1]]);}};
+  if(m==='T')line(-ARM,60,ARM,60);
+  else if(m==='R'){line(-ARM,60,-80,60);quad([-80,60],[-60,60],[-60,80]);line(-60,80,-60,ARM);}
+  else{line(-ARM,20,-80,20);quad([-80,20],[20,20],[20,-80]);line(20,-80,20,-ARM);}
+  const th=r*Math.PI/2,co=Math.cos(th),si=Math.sin(th);
+  pts=pts.map(([x,y])=>[C+x*co-y*si,C+x*si+y*co]);
+  const cum=[0];for(let i=1;i<pts.length;i++)cum.push(cum[i-1]+Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]));
+  return{pts,cum,total:cum[cum.length-1]};
+}
+const paths=[0,1,2,3].map(r=>({T:buildPath(r,'T'),R:buildPath(r,'R'),L:buildPath(r,'L')}));
+function at(P,s){
+  let lo=0,hi=P.cum.length-1;s=Math.max(0,Math.min(s,P.total));
+  while(hi-lo>1){const m=(lo+hi)>>1;if(P.cum[m]<=s)lo=m;else hi=m;}
+  const a=P.pts[lo],b=P.pts[hi],t=(s-P.cum[lo])/((P.cum[hi]-P.cum[lo])||1);
+  return{x:a[0]+(b[0]-a[0])*t,y:a[1]+(b[1]-a[1])*t,a:Math.atan2(b[1]-a[1],b[0]-a[0])};
+}
+
+// ---------- contrôleur ----------
+const MIN_GREEN_FLOOR=8, MIN_GREEN_CAP=30, FIXED_GREEN_MIN=15;
+const MAX_GREEN=60, CHECK_INTERVAL=5, YELLOW_TIME=5;
+const WAIT_SPEED=8, WAIT_LIMIT=60, MISSED_LIMIT=3;
+const phaseIds=PH.map((_,p)=>p);
+const formatNumber=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1}).format;
+let cur=0,state='green',tg=0,ty=0,pend=0,nextCheck=0,T=0,calls=0,skips=0,speed=2,opt=false,adapt=true,DIV=15,dynMin=true,HH=1,GMIN=0;
+let completedChanges=0;
+let lastPr=[.25,.25,.25,.25],lastMask=[0,0,0,0],lastDelta=null;
+const flash={},logs=[];
+const fl=k=>flash[k]=performance.now()+2200;
+const log=m=>{logs.unshift('['+T.toFixed(0).padStart(4,' ')+' s] '+m);if(logs.length>7)logs.pop();};
+function sig(r,l){const s=serves(cur,r,l);return state==='green'?(s?'g':'r'):(s?'y':'r');}
+const beforeStop=v=>v.s+v.len/2<STOP;
+const score=observation=>observation.q+observation.w/DIV;
+function dem(){
+  return phaseIds.map(p=>{
+    let q=0, stopped=0, totalWait=0, missed=0;
+    for(const v of vehicles){
+      if(!v.cam || !beforeStop(v) || !serves(p,v.r,v.lane)) continue;
+      q++;
+      totalWait+=v.wait;
+      if(v.sp===0) stopped++;
+      if(v.waitSinceChange!=null) missed=Math.max(missed,completedChanges-v.waitSinceChange);
+    }
+    return {q,stopped,w:q?totalWait/q:0,missed};
+  });
+}
+function startGreen(phase){
+  cur=phase;
+  state='green';
+  tg=0;
+  ty=0;
+  for(const v of vehicles){
+    if(serves(cur,v.r,v.lane)) v.waitSinceChange=null;
+  }
+  const n=dem()[cur].stopped;
+  GMIN=dynMin?Math.max(MIN_GREEN_FLOOR,Math.min(MIN_GREEN_CAP,2+n*HH)):FIXED_GREEN_MIN;
+  nextCheck=GMIN;
+  const basis=n+(n>1?' véhicules détectés':' véhicule détecté')+' à l’arrêt sur les voies '+PH[cur].c+' à l’ouverture du vert.';
+  $('#minBasis').textContent=dynMin?basis:'Vert minimum fixe de '+FIXED_GREEN_MIN+' s.';
+  log('Vert '+PH[cur].c+' · minimum '+formatNumber(GMIN)+' s · '+(dynMin?'2 s + '+n+' × '+formatNumber(HH)+' s, borné entre 8 et 30 s':'durée fixe'));
+}
+function changeTo(phase,reason){
+  pend=phase;
+  state='yellow';
+  ty=0;
+  fl('yel');
+  log(PH[cur].c+' → '+PH[pend].c+' · '+reason);
+}
+function keep(reason){
+  const extension=Math.min(CHECK_INTERVAL,MAX_GREEN-tg);
+  fl('ext');
+  log(PH[cur].c+' prolongée de '+formatNumber(extension)+' s · '+reason+' · vert cumulé '+formatNumber(tg)+' s');
+}
+function decide(){
+  const d=dem(), forced=tg>=MAX_GREEN;
+  const others=phaseIds.filter(p=>p!==cur);
+  const rivals=others.filter(p=>d[p].q>0);
+  const eligible=forced?others:phaseIds;
+  const hasDemand=eligible.some(p=>d[p].q>0);
+  const allowed=eligible.filter(p=>!hasDemand || d[p].q>0);
+  lastMask=phaseIds.map(p=>Number(!allowed.includes(p)));
+  lastDelta=null;
+  fl('chk');
+  if(forced) fl('max');
+  if(lastMask.some(Boolean)) fl('mask');
+
+  const byWait=(a,b)=>d[b].w-d[a].w || d[b].q-d[a].q;
+  const skipped=rivals.filter(p=>d[p].missed>=MISSED_LIMIT);
+  if(skipped.length){
+    skipped.sort((a,b)=>d[b].missed-d[a].missed || byWait(a,b));
+    const p=skipped[0];
+    fl('starv');
+    return changeTo(p,'anti-famine · un véhicule a attendu '+d[p].missed+' changements de phase');
+  }
+  const timed=rivals.filter(p=>d[p].w>=WAIT_LIMIT).sort(byWait);
+  if(timed.length){
+    const p=timed[0];
+    fl('starv');
+    return changeTo(p,'anti-famine · attente moyenne de '+formatNumber(d[p].w)+' s');
+  }
+  if(opt && !rivals.length && !forced){
+    skips++;
+    fl('inf');
+    return keep('aucune demande concurrente, appel évité');
+  }
+
+  calls++;
+  let target,reason;
+  if(adapt){
+    fl('adapt');
+    const bestScore=Math.max(...allowed.map(p=>score(d[p])));
+    const winners=allowed.filter(p=>Math.abs(score(d[p])-bestScore)<1e-9);
+    target=winners.includes(cur)?cur:winners[0];
+    reason='meilleur score ('+formatNumber(bestScore)+')';
+  }else{
+    const logits=d.map((x,p)=>(x.q+.12*x.w+(p===cur?.8:0))/2.5);
+    const peak=Math.max(...allowed.map(p=>logits[p]));
+    const weights=logits.map((x,p)=>lastMask[p]?0:Math.exp(x-peak));
+    const sum=weights.reduce((a,b)=>a+b,0);
+    lastPr=weights.map(x=>x/sum);
+    target=allowed.reduce((best,p)=>lastPr[p]>lastPr[best]?p:best);
+    lastDelta=lastPr[target]-lastPr[cur];
+    if(target!==cur && !lastMask[cur] && lastDelta<.10){
+      fl('hyst');
+      return keep('hystérésis · Δp = '+lastDelta.toFixed(2));
+    }
+    reason='probabilité '+lastPr[target].toFixed(2);
+  }
+  if(target===cur) return keep(reason);
+  changeTo(target,forced?'vert maximum de 60 s atteint':reason);
+}
+
+// ---------- véhicules ----------
+const vehicles=[];
+const RATE=[[.11,.035],[.13,.03],[.07,.05],[.12,.02]];
+function spawn(h){
+  for(let r=0;r<4;r++)for(let li=0;li<2;li++){
+    if(Math.random()>=RATE[r][li]*h)continue;
+    const lane=li?'L':'T',truck=lane==='T'&&Math.random()<.14,len=truck?58:34;
+    if(vehicles.some(v=>v.r===r&&v.lane===lane&&v.s<len+26))continue;
+    const m=lane==='L'?'L':(Math.random()<.2?'R':'T');
+    vehicles.push({r,lane,m,P:paths[r][m],s:len/2,sp:100,len,w:truck?19:17,truck,wait:0,waitSinceChange:null,cam:false,x:0,y:0,a:0});
+  }
+}
+function stepV(h){
+  for(let r=0;r<4;r++)for(const lane of['T','L']){
+    const L=vehicles.filter(v=>v.r===r&&v.lane===lane).sort((a,b)=>a.s-b.s),sg=sig(r,lane);
+    L.forEach((v,i)=>{
+      let tg2=110;const dist=STOP-(v.s+v.len/2);
+      if(dist>-2&&(sg==='r'||(sg==='y'&&dist>45)))tg2=Math.min(tg2,Math.max(0,dist-5)*1.8);
+      const ld=L[i+1];
+      if(ld){const gap=ld.s-ld.len/2-(v.s+v.len/2);tg2=Math.min(tg2,Math.max(0,ld.sp+(gap-12)*1.6));if(gap<6)tg2=0;}
+      // Le freinage se termine à vitesse nulle, même si la consigne tend vers zéro par valeurs positives.
+      if(tg2<0.5) tg2=0;
+      const a=tg2>v.sp?90:230;v.sp+=Math.sign(tg2-v.sp)*Math.min(Math.abs(tg2-v.sp),a*h);
+    });
+  }
+  for(let i=vehicles.length-1;i>=0;i--){
+    const v=vehicles[i];v.s+=v.sp*h;
+    if(v.s>=v.P.total){vehicles.splice(i,1);continue;}
+    Object.assign(v,at(v.P,v.s));v.cam=Math.hypot(v.x-C,v.y-C)<300;
+    const waiting=beforeStop(v) && v.sp<WAIT_SPEED;
+    if(waiting) v.wait+=h;
+    if(!waiting || !v.cam || (state==='green' && serves(cur,v.r,v.lane))){
+      v.waitSinceChange=null;
+    }else if(v.waitSinceChange==null){
+      // Une arrivée pendant le jaune ne peut compter que les changements suivants.
+      v.waitSinceChange=completedChanges+(state==='yellow'?1:0);
+    }
+  }
+}
+function sim(h){
+  while(h>0){
+    const green=state==='green';
+    const remaining=green?nextCheck-tg:YELLOW_TIME-ty;
+    const dt=Math.min(h,Math.max(0,remaining));
+    if(dt>0){
+      spawn(dt);
+      stepV(dt);
+      T+=dt;
+      h-=dt;
+    }
+    if(green){
+      tg+=dt;
+      if(tg>=nextCheck){
+        decide();
+        if(state==='green') nextCheck=Math.min(MAX_GREEN,tg+CHECK_INTERVAL);
+      }
+    }else{
+      ty+=dt;
+      if(ty>=YELLOW_TIME){
+        completedChanges++;
+        startGreen(pend);
+      }
+    }
+  }
+}
+
+// ---------- dessin ----------
+function arrow(col,left){
+  ctx.strokeStyle=col;ctx.lineWidth=1.8;ctx.beginPath();
+  if(left){ctx.moveTo(-8,7);ctx.quadraticCurveTo(4,7,4,-6);ctx.moveTo(-.5,-2);ctx.lineTo(4,-7);ctx.lineTo(8.5,-2);}
+  else{ctx.moveTo(-8,0);ctx.lineTo(8,0);ctx.moveTo(3,-5);ctx.lineTo(8,0);ctx.lineTo(3,5);}
+  ctx.stroke();
+}
+function road(){
+  ctx.fillStyle='#101416';ctx.fillRect(0,0,S,S);
+  ctx.fillStyle='#202326';ctx.fillRect(0,C-80,S,160);ctx.fillRect(C-80,0,160,S);
+  for(let r=0;r<4;r++){
+    ctx.save();ctx.translate(C,C);ctx.rotate(r*Math.PI/2);
+    ctx.strokeStyle='#8d9296';ctx.lineWidth=1.3;ctx.beginPath();
+    [-80,80,-2,2].forEach(y=>{ctx.moveTo(-ARM,y);ctx.lineTo(-80,y);});ctx.stroke();
+    ctx.strokeStyle='rgba(180,185,188,.55)';ctx.setLineDash([16,18]);ctx.beginPath();
+    [-40,40].forEach(y=>{ctx.moveTo(-ARM,y);ctx.lineTo(-80,y);});ctx.stroke();ctx.setLineDash([]);
+    [['L',20],['T',60]].forEach(([l,y])=>{
+      const col=COL[sig(r,l)];
+      ctx.fillStyle=col;ctx.fillRect(-85,y-18,5,36);
+      ctx.save();ctx.translate(-150,y);ctx.strokeStyle=col;ctx.lineWidth=1.6;rr(-14,-14,28,28,4);ctx.stroke();arrow(col,l==='L');ctx.restore();
+    });
+    ctx.restore();
+  }
+}
+function cone(now){
+  const g=ctx.createRadialGradient(C,C,0,C,C,300);
+  g.addColorStop(0,'rgba(120,185,40,.46)');g.addColorStop(.6,'rgba(95,150,35,.22)');g.addColorStop(1,'rgba(80,130,30,.03)');
+  ctx.fillStyle=g;ctx.beginPath();ctx.arc(C,C,300,0,7);ctx.fill();
+  const t=(now/1800)%1;ctx.strokeStyle='rgba(160,240,60,'+(.5*(1-t))+')';ctx.lineWidth=2;ctx.beginPath();ctx.arc(C,C,t*300,0,7);ctx.stroke();
+}
+function car(v){
+  ctx.save();ctx.translate(v.x,v.y);ctx.rotate(v.a);const L=v.len,W=v.w;
+  if(v.truck){
+    ctx.fillStyle='#d3d5d6';rr(-L/2,-W/2,L-18,W,2);ctx.fill();
+    ctx.strokeStyle='#9a9ea1';ctx.lineWidth=1;ctx.beginPath();
+    for(let i=1;i<4;i++){ctx.moveTo(-L/2+3,-W/2+i*W/4);ctx.lineTo(L/2-21,-W/2+i*W/4);}ctx.stroke();
+    ctx.fillStyle='#e9eaea';rr(L/2-17,-W/2+1,17,W-2,3);ctx.fill();
+    ctx.fillStyle='#2a2c2e';rr(L/2-8,-W/2+3,5,W-6,1.5);ctx.fill();
+  }else{
+    ctx.fillStyle='#e9eaea';rr(-L/2,-W/2,L,W,5);ctx.fill();
+    ctx.fillStyle='#2a2c2e';rr(L/2-11,-W/2+3,6,W-6,2);ctx.fill();rr(-L/2+5,-W/2+3,5,W-6,2);ctx.fill();
+  }
+  if(v.cam){
+    const x=-L/2-4,y=-W/2-4,w=L+8,h=W+8,k=6;
+    ctx.strokeStyle='#a6f03a';ctx.lineWidth=1.5;ctx.beginPath();
+    [[x,y,1,1],[x+w,y,-1,1],[x,y+h,1,-1],[x+w,y+h,-1,-1]].forEach(([cx,cy,sx,sy])=>{ctx.moveTo(cx+sx*k,cy);ctx.lineTo(cx,cy);ctx.lineTo(cx,cy+sy*k);});
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function camera(){
+  ctx.save();ctx.translate(C,C);ctx.fillStyle='#d8dadb';rr(-13,-13,26,26,5);ctx.fill();
+  ctx.fillStyle='#2b2f31';rr(-7,-7,14,14,3);ctx.fill();
+  ctx.fillStyle='#9be32f';ctx.shadowColor='#9be32f';ctx.shadowBlur=10;ctx.beginPath();ctx.arc(0,0,3.5,0,7);ctx.fill();ctx.restore();
+}
+function draw(now){road();cone(now);vehicles.forEach(car);camera();}
+
+// ---------- interface ----------
+const RULES=[
+  ['min','Vert minimum','À chaque nouveau vert, compter les véhicules détectés à l’arrêt sur les voies servies. Minimum de 2 s + ce total × durée par voiture, borné entre 8 et 30 s. En mode fixe, 15 s.'],
+  ['chk','Contrôle périodique','Premier contrôle au vert minimum, puis toutes les 5 s et au plafond de 60 s.'],
+  ['adapt','Logique adaptative','Le score additionne le nombre de véhicules détectés, même en approche, et leur attente moyenne divisée par le réglage choisi. À égalité, la phase active est conservée si elle est admissible.'],
+  ['ext','Prolongation','Le compteur de vert continue jusqu’au prochain contrôle.'],
+  ['max','Vert maximum','À 60 s, une autre phase prend le relais après le jaune.'],
+  ['yel','Transition jaune','5 s de jaune entre les deux verts.'],
+  ['starv','Priorité anti-famine','Un même véhicule en attente sous 8 px/s pendant 3 changements donne la priorité à sa phase. À défaut, la phase ayant la plus longue attente moyenne dès 60 s est prioritaire.'],
+  ['mask','Masque des phases','Parmi les phases admissibles, seules celles avec une demande sont retenues si au moins une en a.'],
+  ['hyst','Hystérésis','En mode probabiliste, un changement facultatif exige un écart de probabilité d’au moins 0,10.'],
+  ['inf','Inférence sur événement','Avec cette option, la phase est maintenue sans appel en l’absence de demande concurrente, jusqu’au plafond de vert.']
+];
+$('#rules').innerHTML=RULES.map(r=>`<div class="rule" id="r_${r[0]}"><span class="n">${r[1]}</span><span class="s" id="s_${r[0]}"></span><span class="d">${r[2]}</span></div>`).join('');
+$('#sp').innerHTML=[1,2,5,10].map(x=>`<button data-x="${x}" class="${x===speed?'on':''}">×${x}</button>`).join(' ');
+$('#sp').onclick=e=>{const x=+e.target.dataset.x;if(!x)return;speed=x;[...$('#sp').children].forEach(b=>b.classList.toggle('on',+b.dataset.x===x));};
+$('#inf').onchange=e=>{opt=e.target.checked;log('Inférence sur événement '+(opt?'activée':'désactivée'));};
+function ui(){
+  const now=performance.now(),d=dem(),F=k=>now<(flash[k]||0);
+  const concurrent=phaseIds.filter(p=>p!==cur).map(p=>d[p]);
+  const maxW=Math.max(...concurrent.map(x=>x.w)), maxMissed=Math.max(...concurrent.map(x=>x.missed));
+  const act={min:state==='green'&&tg<GMIN,chk:F('chk'),ext:F('ext'),max:F('max'),yel:state==='yellow',starv:F('starv'),mask:F('mask'),hyst:!adapt&&F('hyst'),inf:F('inf'),adapt:adapt&&F('adapt')};
+  const stt={min:tg>=GMIN||state==='yellow'?'atteint ✓':formatNumber(tg)+' / '+formatNumber(GMIN)+' s',
+    chk:state==='green'?(tg<GMIN?'1er contrôle à '+formatNumber(GMIN)+' s':'prochain dans '+formatNumber(Math.max(0,nextCheck-tg))+' s'):'—',
+    ext:act.ext?'vert prolongé':'—',max:tg>=MAX_GREEN?'atteint (60 s)':'reste '+formatNumber(MAX_GREEN-tg)+' s',
+    yel:state==='yellow'?formatNumber(ty)+' / 5 s':'—',starv:maxMissed+' / 3 changements · '+Math.floor(maxW)+' / 60 s',
+    mask:lastMask.some(x=>x)?'exclues : '+lastMask.map((m,i)=>m?PH[i].c:'').filter(Boolean).join(', '):'aucune',
+    adapt:adapt?'score = q + attente ÷ '+DIV:'désactivée',hyst:adapt?'désactivée':lastDelta==null?'—':'dernier Δp = '+lastDelta.toFixed(2),inf:(opt?'activée':'désactivée')+' · appels '+calls+(opt?' · évités '+skips:'')};
+  let ar='—';const order=['yel','max','starv','adapt','hyst','ext','chk','min','mask','inf'];
+  for(const k of order){$('#r_'+k).classList.toggle('on',!!act[k]);$('#s_'+k).textContent=stt[k];if(act[k]&&ar==='—')ar=RULES.find(r=>r[0]===k)[1];}
+  $('#ar').textContent=ar;
+  $('#ph').textContent=PH[cur].c+' — '+PH[cur].n;
+  $('#st').textContent=state==='green'?'Vert depuis '+tg.toFixed(0)+' s · temps simulé '+T.toFixed(0)+' s':'Jaune '+ty.toFixed(1)+' s → prochaine phase : '+PH[pend].c;
+  $('#bg').style.width=Math.min(100,tg/MAX_GREEN*100)+'%';$('#mk').style.left=GMIN/MAX_GREEN*100+'%';$('#mn').textContent='min '+formatNumber(GMIN)+' s';$('#bg').style.background=state==='green'?'var(--g)':'#f3c316';
+  $('#chips').innerHTML=PH.map((P,p)=>{
+    const x=d[p], value=score(x);
+    const light=p===cur?(state==='green'?'a':'y'):(state==='yellow'&&p===pend?'p':'');
+    return `<div class="chip ${light}"><div class="c">${P.c}</div><div class="mu">${P.n}</div>
+      <div class="mu">Détectés ${x.q} · à l’arrêt ${x.stopped}</div>
+      <div class="mu">Attente moy. ${formatNumber(x.w)} s · ${adapt?'score '+formatNumber(value):'p='+lastPr[p].toFixed(2)}</div>
+      <div class="mu">Changements en attente ${x.missed} / 3</div>
+      <div class="pb"><i style="width:${adapt?Math.min(100,value*8):lastPr[p]*100}%"></i></div></div>`;
+  }).join('');
+  $('#log').innerHTML=logs.map(l=>l.replace(/</g,'&lt;')).join('<br>');
+}
+$('#dm').onchange=e=>{dynMin=e.target.checked;log('Vert minimum '+(dynMin?'dynamique':'fixe (15 s)')+' · effet à la prochaine phase');};
+$('#hh').oninput=e=>{HH=+e.target.value;$('#hhv').textContent=formatNumber(HH);};
+$('#dv').oninput=e=>{DIV=+e.target.value;$('#dvv').textContent=DIV;};
+$('#ad').onchange=e=>{adapt=e.target.checked;log('Logique adaptative '+(adapt?'activée':'désactivée'));};
+startGreen(0);
+ui();
+let last=performance.now(),lu=0;
+function frame(now){
+  const rdt=Math.min((now-last)/1000,.1);last=now;let rem=rdt*speed;
+  while(rem>0){const h=Math.min(rem,.05);sim(h);rem-=h;}
+  draw(now);if(now-lu>100){ui();lu=now;}
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
